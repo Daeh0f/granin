@@ -77,7 +77,9 @@ class _ProjectHistoryState extends State<ProjectHistory> {
       ),
     );
     if (mounted && success == true) {
-      setState(() => _history = widget.store.history(_project.id));
+      setState(() {
+        _history = widget.store.history(_project.id);
+      });
     }
   }
 
@@ -106,9 +108,9 @@ class _ProjectHistoryState extends State<ProjectHistory> {
                 if (snapshot.hasError) {
                   return Center(
                     child: TextButton(
-                      onPressed: () => setState(
-                        () => _history = widget.store.history(_project.id),
-                      ),
+                      onPressed: () => setState(() {
+                        _history = widget.store.history(_project.id);
+                      }),
                       child: const Text(
                         'Не удалось загрузить историю. Повторить',
                       ),

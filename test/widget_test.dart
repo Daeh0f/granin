@@ -21,10 +21,10 @@ void main() {
     await tester.enterText(find.byType(TextField).last, '   Учёт времени  ');
     await _tap(tester, store, text('Без класса'));
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     final classLabel = find.bySemanticsLabel('10 мин в день');
     expect(classLabel, findsOneWidget);
     await _tap(tester, store, classLabel);
+    semantics.dispose();
     await _tap(tester, store, text('Сохранить'));
     final project = (await tester.runAsync(store.projects))!.single;
     expect(project.name, 'Granin');
@@ -62,7 +62,7 @@ void main() {
 
     await _tap(tester, store, dateLabel);
     for (var step = 0; step < 6; step++) {
-      await tester.tap(text('−5 мин'));
+      await tester.tap(_stepButton('−5 мин'));
       await tester.pump();
     }
     expect(
@@ -145,7 +145,8 @@ void main() {
     await _tap(tester, store, find.text('Чтение на иностранном языке'));
       await tester.scrollUntilVisible(find.text('Вс, 8 марта'), 140);
     await _tap(tester, store, find.text('Вс, 8 марта'));
-    final decrement = find.text('−5 мин');
+    final decrement = _stepButton('−5 мин');
+    await tester.scrollUntilVisible(find.text('Итог за день'), 100);
     for (final total in ['7 мин', '2 мин', '0 мин']) {
       await tester.ensureVisible(decrement);
       await _tap(tester, store, decrement);
@@ -155,6 +156,7 @@ void main() {
       expect(tester.takeException(), isNull);
     }
     await _tap(tester, store, find.text('Подтвердить'));
+    await tester.scrollUntilVisible(find.text('Вс, 8 марта'), 140);
     expect(find.text('Вс, 8 марта'), findsOneWidget);
     expect(find.text('0 мин'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
@@ -192,6 +194,9 @@ Future<GraninStore> _open(
 
 Finder _button(String label) =>
     find.ancestor(of: find.text(label), matching: find.byType(FilledButton));
+
+Finder _stepButton(String label) =>
+    find.ancestor(of: find.text(label), matching: find.byType(TextButton));
 
 Future<void> _tap(WidgetTester tester, GraninStore store, Finder finder) async {
   await tester.runAsync(() => tester.tap(finder));
