@@ -1,0 +1,40 @@
+name: granin
+description: "Личный учёт времени по проектам"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  phosphoricons_flutter: ^1.1.0
+  sqflite: ^2.4.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: '>=2.3.6 <2.4.0'
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/empty-projects.png
+    - assets/fonts/Montserrat-OFL.txt
+    - assets/fonts/NotoSans-OFL.txt
+  fonts:
+    - family: Montserrat
+      fonts:
+        - asset: assets/fonts/Montserrat-Bold.ttf
+          weight: 700
+    - family: Noto Sans
+      fonts:
+        - asset: assets/fonts/NotoSans-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/NotoSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/NotoSans-Bold.ttf
+          weight: 700

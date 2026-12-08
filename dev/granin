@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+dev_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+cd "$dev_dir/.."
+box=granin-dev
+box_home="$HOME/.local/share/$box"
+
+usage() {
+    cat <<'EOF'
+Usage: dev/granin COMMAND [ARGS...]
+
+  create                Create the Ubuntu Distrobox
+  setup                 Install the Android toolchain and AVD
+  shell                 Open a Bash shell with the dev environment
+  exec COMMAND [ARGS]   Run a command in the dev environment
+  flutter [ARGS]        Run Flutter
+  adb [ARGS]            Run Android Debug Bridge
+  emulator [--headless] Run the AOSP emulator in the foreground
+  emulator-stop         Shut down the Granin AVD
+  smoke [--install]     Test and build a sample APK, optionally install and launch it
+  signing-init          Create the permanent Android release key once
+  start                 Start the Distrobox
+  stop                  Stop the Distrobox
+  status                Show the Distrobox status
+EOF
+}
+
+call_guest() {
+    if ! podman container exists "$box"; then
+        printf 'Run dev/granin create first.\n' >&2
+        exit 1
+    fi
+    exec distrobox enter --name "$box" --clean-path -- "$@"
+}
+
+case ${1:-help} in
+    help|-h|--help)
+        usage
+        exit
+        ;;
+esac
+if ! command -v podman >/dev/null || ! command -v distrobox >/dev/null; then
+    printf 'Rootless Podman and Distrobox are required.\n' >&2
+    exit 1
+fi
+
+command=$1
+shift
+case "$command" in
+    create)
+        if podman container exists "$box"; then
+            printf 'Distrobox %s already exists.\n' "$box"
+            exit
+        fi
+        available=$(df -PB1 "$HOME" | awk 'NR == 2 { print $4 }')
+        if (( available < 18 * 1024 ** 3 )); then
+            printf 'Need at least 18 GiB free before creating the development environment.\n' >&2
+            exit 1
+        fi
+        source "$dev_dir/versions.env"
+        packages=(
+            ca-certificates curl git "openjdk-${JAVA_VERSION}-jdk-headless"
+            unzip xz-utils zip file ripgrep libsqlite3-dev libglu1-mesa libpulse0 libnss3 libsm6 libx11-6 libx11-xcb1
+            libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+            libxcb-render-util0 libxcb-xkb1 libxkbcommon-x11-0 libxkbfile1 libgl1 libegl1 libgl1-mesa-dri
+        )
+        exec distrobox create --yes --name "$box" --image docker.io/library/ubuntu:24.04 \
+            --home "$box_home" --no-entry --additional-packages "${packages[*]}"
+        ;;
+    setup) call_guest bash "$dev_dir/setup.sh" ;;
+    shell) call_guest bash "$dev_dir/env.sh" bash --noprofile --norc -i ;;
+    exec)
+        if (( $# == 0 )); then
+            usage >&2
+            exit 2
+        fi
+        call_guest bash "$dev_dir/env.sh" "$@"
+        ;;
+    flutter|adb) call_guest bash "$dev_dir/env.sh" "$command" "$@" ;;
+    emulator|emulator-stop|smoke)
+        call_guest bash "$dev_dir/android.sh" "$command" "$@"
+        ;;
+    signing-init) call_guest bash "$dev_dir/signing.sh" "$@" ;;
+    start) call_guest true ;;
+    stop) exec podman stop "$box" ;;
+    status) exec podman ps --all --filter "name=^${box}$" ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
