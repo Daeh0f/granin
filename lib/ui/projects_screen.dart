@@ -405,7 +405,7 @@ class _ProjectRow extends StatelessWidget {
         ? null
         : classLabel(projectClass);
     return GraninCard(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
       radius: 16,
       onTap: onTap,
       child: Row(
@@ -414,7 +414,7 @@ class _ProjectRow extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: GraninColors.monogram,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(13),
               ),
               child: SizedBox.square(
                 dimension: 44,

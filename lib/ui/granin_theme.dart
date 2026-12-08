@@ -104,22 +104,37 @@ class ScreenHeader extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
     child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
-      child: Row(
-        children: [
-          GraninIconButton(
-            label: 'Назад',
-            icon: PhosphorIconsRegular.arrowLeft,
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(title, style: heading(titleSize)),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            GraninIconButton(
+              label: 'Назад',
+              icon: PhosphorIconsRegular.arrowLeft,
+              onPressed: () => Navigator.of(context).maybePop(),
             ),
-          ),
-          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-        ],
+            const SizedBox(width: 14),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: heading(titleSize),
+                  maxLines: trailing == null ? 2 : 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * 0.5,
+                ),
+                child: trailing!,
+              ),
+            ],
+          ],
+        ),
       ),
     ),
   );
@@ -157,6 +172,77 @@ class GraninIconButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Labeled pill from the mockup: a header action or a project status mark.
+class GraninPill extends StatelessWidget {
+  const GraninPill({
+    required this.label,
+    required this.icon,
+    this.onPressed,
+    this.compact = false,
+    super.key,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  /// Status size (12 px label, 31 dp tall) instead of the 48 dp action.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = compact ? GraninColors.secondary : GraninColors.text;
+    final pill = Material(
+      color: compact ? GraninColors.filter : GraninColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(compact ? 15 : 16),
+        side: compact
+            ? BorderSide.none
+            : const BorderSide(color: GraninColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onPressed,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: compact ? 31 : 48),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: color),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: body(
+                      compact ? 12 : 15,
+                      weight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (onPressed == null) {
+      return Semantics(container: true, label: label, child: pill);
+    }
+    return Semantics(
+      button: true,
+      label: label,
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: pill,
+    );
+  }
 }
 
 class GraninCard extends StatelessWidget {

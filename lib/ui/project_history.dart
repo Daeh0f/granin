@@ -83,6 +83,25 @@ class _ProjectHistoryState extends State<ProjectHistory> {
     }
   }
 
+  /// The mockup's labeled pill needs room next to the name; a narrow screen or
+  /// a large system font keeps the labelled action but drops it to its icon.
+  Widget _editAction(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 360;
+    final largeText = MediaQuery.textScalerOf(context).scale(15) > 17;
+    if (narrow || largeText) {
+      return GraninIconButton(
+        label: 'Редактировать',
+        icon: PhosphorIconsRegular.pencilSimple,
+        onPressed: _editProject,
+      );
+    }
+    return GraninPill(
+      label: 'Редактировать',
+      icon: PhosphorIconsRegular.pencilSimple,
+      onPressed: _editProject,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final archived = _project.isArchived;
@@ -94,12 +113,12 @@ class _ProjectHistoryState extends State<ProjectHistory> {
             _project.name,
             titleSize: 28,
             trailing: archived
-                ? null
-                : GraninIconButton(
-                    label: 'Редактировать проект',
-                    icon: PhosphorIconsRegular.pencilSimple,
-                    onPressed: _editProject,
-                  ),
+                ? const GraninPill(
+                    label: 'В архиве',
+                    icon: PhosphorIconsRegular.archive,
+                    compact: true,
+                  )
+                : _editAction(context),
           ),
           Expanded(
             child: FutureBuilder(
@@ -122,41 +141,53 @@ class _ProjectHistoryState extends State<ProjectHistory> {
                     snapshot.connectionState != ConnectionState.done) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                return ListView.builder(
+                return ListView(
                   padding: graninGutter.add(
                     const EdgeInsets.only(top: 3, bottom: 20),
                   ),
-                  itemCount: days.isEmpty ? 2 : 1 + days.length,
-                  itemBuilder: (context, index) {
-                    if (index == 0) {
-                      return _HistoryHeader(
-                        total: days.fold(
-                          0,
-                          (total, day) => total + day.minutes,
-                        ),
-                        onAdd: archived ? null : _addTime,
-                      );
-                    }
-                    if (days.isEmpty) {
-                      return GraninCard(
+                  children: [
+                    _HistoryHeader(
+                      total: days.fold(0, (total, day) => total + day.minutes),
+                      onAdd: archived ? null : _addTime,
+                    ),
+                    if (days.isEmpty)
+                      GraninCard(
                         radius: 16,
                         padding: const EdgeInsets.all(14),
                         child: Text(
-                          archived ? 'Записей пока нет.' : 'Записей пока нет.\nДобавьте время кнопкой «+».',
+                          archived
+                              ? 'Записей пока нет.'
+                              : 'Записей пока нет.\nДобавьте время кнопкой «+».',
                           style: body(14, color: GraninColors.secondary),
                         ),
-                      );
-                    }
-                    final day = days[index - 1];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: _DayRow(
-                        day: day,
-                        today: widget.store.today,
-                        onTap: archived ? null : () => _editTime(day),
+                      )
+                    else
+                      GraninCard(
+                        radius: 16,
+                        padding: EdgeInsets.zero,
+                        child: Column(
+                          children: [
+                            for (var index = 0; index < days.length; index++) ...[
+                              if (index > 0)
+                                const Divider(
+                                  height: 1,
+                                  thickness: 1,
+                                  indent: 16,
+                                  endIndent: 16,
+                                  color: GraninColors.border,
+                                ),
+                              _DayRow(
+                                day: days[index],
+                                today: widget.store.today,
+                                onTap: archived
+                                    ? null
+                                    : () => _editTime(days[index]),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                    );
-                  },
+                  ],
                 );
               },
             ),
@@ -174,89 +205,53 @@ class _HistoryHeader extends StatelessWidget {
   final VoidCallback? onAdd;
 
   @override
-  Widget build(BuildContext context) {
-    final archived = onAdd == null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (archived) ...[
-          Align(
-            alignment: Alignment.centerLeft,
-            child: DecoratedBox(
-              decoration: const ShapeDecoration(
-                shape: StadiumBorder(),
-                color: GraninColors.filter,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      PhosphorIconsRegular.archive,
-                      size: 17,
-                      color: GraninColors.icon,
-                    ),
-                    const SizedBox(width: 6),
-                    Text('В архиве', style: body(12, weight: FontWeight.w700)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        GraninCard(
-          color: GraninColors.forest,
-          radius: 20,
-          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Учтено',
-                style: body(
-                  12,
-                  weight: FontWeight.w600,
-                  color: GraninColors.onForest,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                durationLabel(total),
-                style: heading(24, color: GraninColors.lime),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Row(
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      GraninCard(
+        color: GraninColors.forest,
+        radius: 20,
+        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  archived ? 'Записи времени' : 'История',
-                  style: heading(18),
-                ),
+            Text(
+              'Учтено',
+              style: body(
+                12,
+                weight: FontWeight.w600,
+                color: GraninColors.onForest,
               ),
             ),
-            if (!archived)
-              GraninIconButton(
-                label: 'Добавить время',
-                icon: PhosphorIconsRegular.plus,
-                onPressed: onAdd,
-                filled: true,
-              ),
+            const SizedBox(height: 4),
+            Text(
+              durationLabel(total),
+              style: heading(24, color: GraninColors.lime),
+            ),
           ],
         ),
-        const SizedBox(height: 8),
-      ],
-    );
-  }
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text('Записи времени', style: heading(18)),
+            ),
+          ),
+          if (onAdd != null)
+            GraninIconButton(
+              label: 'Добавить время',
+              icon: PhosphorIconsRegular.plus,
+              onPressed: onAdd,
+              filled: true,
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+    ],
+  );
 }
 
 class _DayRow extends StatelessWidget {
@@ -267,37 +262,41 @@ class _DayRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => GraninCard(
-    radius: 16,
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-    onTap: onTap,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 26),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              historyDateLabel(day.date, today),
-              style: body(14, weight: FontWeight.w600),
-            ),
+  Widget build(BuildContext context) => Material(
+    color: Colors.transparent,
+    child: InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 21),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  historyDateLabel(day.date, today),
+                  style: body(15, weight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  durationLabel(day.minutes),
+                  style: body(15, weight: FontWeight.w700),
+                  textAlign: TextAlign.end,
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 8),
+                const Icon(
+                  PhosphorIconsRegular.caretRight,
+                  size: 16,
+                  color: GraninColors.icon,
+                ),
+              ],
+            ],
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              durationLabel(day.minutes),
-              style: body(14, weight: FontWeight.w700),
-              textAlign: TextAlign.end,
-            ),
-          ),
-          if (onTap != null) ...[
-            const SizedBox(width: 8),
-            const Icon(
-              PhosphorIconsRegular.caretRight,
-              size: 16,
-              color: GraninColors.icon,
-            ),
-          ],
-        ],
+        ),
       ),
     ),
   );

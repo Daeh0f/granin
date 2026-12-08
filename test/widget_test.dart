@@ -80,13 +80,13 @@ void main() {
     expect(dateLabel, findsOneWidget);
     expect(text('0 мин'), findsNWidgets(2));
 
-    await _tap(tester, store, find.byTooltip('Редактировать проект'));
+    await _tap(tester, store, find.bySemanticsLabel('Редактировать'));
     await tester.enterText(find.byType(TextField).first, 'Чтение');
     await _tap(tester, store, text('Сохранить'));
     expect(text('Чтение'), findsOneWidget);
     expect(dateLabel, findsOneWidget);
 
-    await _tap(tester, store, find.byTooltip('Редактировать проект'));
+    await _tap(tester, store, find.bySemanticsLabel('Редактировать'));
     final delete = text('Удалить проект');
     await tester.ensureVisible(delete);
     await _tap(tester, store, delete);
@@ -99,7 +99,7 @@ void main() {
     expect(text('В архиве'), findsOneWidget);
     expect(dateLabel, findsOneWidget);
     expect(find.byTooltip('Добавить время'), findsNothing);
-    expect(find.byTooltip('Редактировать проект'), findsNothing);
+    expect(find.bySemanticsLabel('Редактировать'), findsNothing);
     await _tap(tester, store, dateLabel);
     expect(text('Изменить время'), findsNothing);
     await _tap(tester, store, find.byTooltip('Назад'));

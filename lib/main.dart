@@ -3,8 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'data/granin_store.dart';
+import 'dev/fixture.dart';
 import 'ui/granin_theme.dart';
 import 'ui/projects_screen.dart';
+
+/// Set with `--dart-define=GRANIN_FIXTURE=demo` for visual verification.
+const _fixture = String.fromEnvironment('GRANIN_FIXTURE');
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -16,7 +20,13 @@ void main() {
       'Noto Sans',
     ], await rootBundle.loadString('assets/fonts/NotoSans-OFL.txt'));
   });
-  runApp(GraninApp(database: GraninStore.open()));
+  runApp(
+    GraninApp(
+      database: _fixture.isEmpty
+          ? GraninStore.open()
+          : VisualFixture.open(_fixture),
+    ),
+  );
 }
 
 class GraninApp extends StatelessWidget {
