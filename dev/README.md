@@ -94,7 +94,7 @@ dev/granin adb -s "$serial" shell am start -W -n dev.granin.app/.MainActivity
 
 ## Проверка каркаса на физическом телефоне
 
-8 декабря 2026 отладочный APK Granin 0.1.0+1 (`dev.granin.bootstrap`) установлен на Pixel 9a с Android 17. Команда `adb install -r` вернула `Success`. Холодный запуск `.MainActivity` через `am start -W` вернул `Status: ok` и `TotalTime: 1693` мс. На снимке экрана телефона виден белый экран с названием Granin.
+8 декабря 2026 отладочный APK Granin 0.1.0+1 (`dev.granin.bootstrap`) установлен на Pixel 9a с Android 17. Команда `adb install -r` вернула `Success`. Холодный запуск `.MainActivity` через `am start -W` вернул `Status: ok` и `TotalTime: 1693` мс. На снимке экрана телефона виден белый экран с названием Granin. Позже в тот же день поверх установлен подписанный релиз `dev.granin.app` 0.1.0+1 с полными экранами проектов и ручного учёта; актуальное состояние — в [PLAN.MD](../PLAN.MD).
 
 ## Проверенное окружение
 
