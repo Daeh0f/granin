@@ -13,9 +13,24 @@ abstract final class GraninColors {
   static const lime = Color(0xFFDFEBA9);
   static const icon = Color(0xFF526448);
   static const monogram = Color(0xFFE9EFD5);
+  static const completedProjectCard = Color(0xFFF8F9F1);
+  static const completedProjectMonogram = Color(0xFFEDF0E3);
+  static const completedProjectText = Color(0xFF526054);
+  static const completedProjectSubtitle = Color(0xFF626F62);
+  static const completedProjectIcon = Color(0xFF697569);
   static const onForest = Color(0xFFCFD9C9);
+  static const onForestAction = Color(0xFFDEE8D9);
+  static const chartBaseline = Color(0xFF617668);
+  static const chartColumn = Color(0xFF93AD8B);
+  static const chartLabel = Color(0xFFD8E0D3);
+  static const chartActual = Color(0xFF76936D);
+  static const weeklyLoadLow = Color(0xFFFFE186);
+  static const weeklyLoadBalanced = Color(0xFFB4E2A6);
+  static const weeklyLoadElevated = Color(0xFFFFB76D);
+  static const weeklyLoadHigh = Color(0xFFFDA7AA);
   static const disabled = Color(0xFFE2E4D9);
   static const danger = Color(0xFFA5312C);
+  static const dangerContainer = Color(0xFFF8E8E3);
 }
 
 const graninGutter = EdgeInsets.symmetric(horizontal: 24);
@@ -92,12 +107,14 @@ class ScreenHeader extends StatelessWidget {
     this.title, {
     this.trailing,
     this.titleSize = 27,
+    this.titleMaxLines = 2,
     super.key,
   });
 
   final String title;
   final Widget? trailing;
   final double titleSize;
+  final int? titleMaxLines;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -119,7 +136,7 @@ class ScreenHeader extends StatelessWidget {
                 child: Text(
                   title,
                   style: heading(titleSize),
-                  maxLines: trailing == null ? 2 : 1,
+                  maxLines: trailing == null ? titleMaxLines : 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -252,6 +269,7 @@ class GraninCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(16),
     this.radius = 18,
     this.color = GraninColors.card,
+    this.borderColor,
     super.key,
   });
 
@@ -260,6 +278,7 @@ class GraninCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
   final Color color;
+  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -267,9 +286,11 @@ class GraninCard extends StatelessWidget {
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(radius),
       side: BorderSide(
-        color: color == GraninColors.card
-            ? GraninColors.border
-            : Colors.transparent,
+        color:
+            borderColor ??
+            (color == GraninColors.card
+                ? GraninColors.border
+                : Colors.transparent),
       ),
     ),
     clipBehavior: Clip.antiAlias,
@@ -287,6 +308,7 @@ class GraninButton extends StatelessWidget {
     this.icon,
     this.isDestructive = false,
     this.secondary = false,
+    this.compact = false,
     super.key,
   });
 
@@ -295,12 +317,13 @@ class GraninButton extends StatelessWidget {
   final IconData? icon;
   final bool isDestructive;
   final bool secondary;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => FilledButton(
     onPressed: onPressed,
     style: FilledButton.styleFrom(
-      minimumSize: Size(0, secondary || isDestructive ? 48 : 56),
+      minimumSize: Size(0, compact || secondary || isDestructive ? 48 : 56),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       backgroundColor: isDestructive
           ? GraninColors.danger
@@ -315,8 +338,13 @@ class GraninButton extends StatelessWidget {
       disabledBackgroundColor: GraninColors.disabled,
       disabledForegroundColor: GraninColors.secondary,
       side: secondary ? const BorderSide(color: GraninColors.border) : null,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      textStyle: body(16, weight: FontWeight.w700),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(compact ? 15 : 18),
+      ),
+      textStyle: body(compact ? 14 : 16, weight: FontWeight.w700).copyWith(
+        letterSpacing: compact ? 0 : null,
+        height: compact ? 1.5 : null,
+      ),
     ),
     child: icon == null
         ? Text(label, textAlign: TextAlign.center)

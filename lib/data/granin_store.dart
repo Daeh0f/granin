@@ -1,6 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
+import 'statistics.dart';
+
+part 'backup.dart';
+part 'backup_json.dart';
 
 final class ProjectUnavailable implements Exception {
   const ProjectUnavailable();
@@ -12,13 +20,29 @@ final class TimeConflict implements Exception {
   final int currentMinutes;
 }
 
+final class StaleStoreOperation implements Exception {
+  const StaleStoreOperation();
+}
+
+final class UnsupportedBackupVersion extends FormatException {
+  const UnsupportedBackupVersion()
+    : super('Версия резервной копии не поддерживается.');
+}
+
 final class GraninStore {
-  GraninStore._(this._db, this._clock);
+  GraninStore._(this._db, this._factory, this._clock);
 
   static const schemaVersion = 1;
 
   final Database _db;
+  final DatabaseFactory _factory;
   final DateTime Function() _clock;
+  Future<void> _mutationTail = Future<void>.value();
+  int _generation = 0;
+
+  /// Capture this value when beginning a draft or an asynchronous request and
+  /// pass it back with every mutation that results from that work.
+  int get generation => _generation;
 
   WorkDate get today => WorkDate.local(_clock());
 
@@ -38,10 +62,14 @@ final class GraninStore {
         onCreate: _createSchema,
       ),
     );
-    return GraninStore._(db, clock ?? DateTime.now);
+    return GraninStore._(db, sqlite, clock ?? DateTime.now);
   }
 
-  static Future<void> _createSchema(Database db, int version) async {
+  static Future<void> _createSchema(
+    Database db,
+    int version, {
+    bool seedCatalog = true,
+  }) async {
     final batch = db.batch();
     batch.execute('''
       CREATE TABLE classes (
@@ -93,14 +121,48 @@ final class GraninStore {
         PRIMARY KEY (report_id, project_id)
       )
     ''');
-    for (final option in ProjectClass.catalog) {
-      batch.insert('classes', {
-        'id': option.id,
-        'period': option.period.name,
-        'minutes': option.minutes,
-      });
-    }
+    if (seedCatalog) _insertClassCatalog(batch);
     await batch.commit(noResult: true);
+  }
+
+  Future<void> exportBackupFile(File file) async {
+    final output = await file.open(mode: FileMode.writeOnly);
+    try {
+      await _db.transaction((txn) => _writeBackup(txn, output));
+    } finally {
+      await output.close();
+    }
+  }
+
+  Future<void> validateBackupFile(File file) =>
+      _withStagedBackup(_factory, file, (_) async {});
+
+  Future<void> restoreBackupFile(File file) => _scheduleMutation(
+    () => _withStagedBackup(_factory, file, (staged) async {
+      await _db.transaction((txn) => _replaceBackup(txn, staged));
+      _generation++;
+    }),
+  );
+
+  Future<T> _mutate<T>(
+    Future<T> Function(Transaction) action,
+    int? generation,
+  ) {
+    final expectedGeneration = generation ?? _generation;
+    return _scheduleMutation(() {
+      if (expectedGeneration != _generation) throw const StaleStoreOperation();
+      return _db.transaction(action);
+    });
+  }
+
+  // Keep the commit and the generation change ahead of the next mutation.
+  Future<T> _scheduleMutation<T>(Future<T> Function() action) {
+    final result = _mutationTail.then((_) => action());
+    _mutationTail = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
   }
 
   Future<void> close() => _db.close();
@@ -121,6 +183,7 @@ final class GraninStore {
     String? description,
     String? classId,
     required bool create,
+    int? generation,
   }) {
     final title = name.trim();
     final details = description?.trim();
@@ -134,7 +197,7 @@ final class GraninStore {
       'description': details == '' ? null : details,
       'class_id': classId,
     };
-    return _db.transaction((txn) async {
+    return _mutate((txn) async {
       final existing = await _find(txn, 'projects', id);
       if (create) {
         if (existing != null) {
@@ -154,47 +217,188 @@ final class GraninStore {
       }
       _requireActive(existing);
       await txn.update('projects', fields, where: 'id = ?', whereArgs: [id]);
-    });
+    }, generation);
   }
 
-  Future<void> archiveProject(String id) => _db.transaction((txn) async {
-    final row = await _find(txn, 'projects', id);
-    if (row == null) throw const ProjectUnavailable();
-    if (row['archived_on'] != null) return;
-    await txn.update(
-      'projects',
-      {'archived_on': today.toString()},
-      where: 'id = ?',
-      whereArgs: [id],
+  Future<void> archiveProject(String id, {int? generation}) =>
+      _mutate((txn) async {
+        final row = await _find(txn, 'projects', id);
+        if (row == null) throw const ProjectUnavailable();
+        if (row['archived_on'] != null) return;
+        await txn.update(
+          'projects',
+          {'archived_on': today.toString()},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }, generation);
+
+  Future<void> deleteProject(String id, {int? generation}) =>
+      _mutate((txn) async {
+        await txn.delete('projects', where: 'id = ?', whereArgs: [id]);
+      }, generation);
+
+  Future<List<DayTotal>> history(
+    String projectId, {
+    WorkDateRange? range,
+  }) async {
+    final grouped = await _historyByProject(
+      _db,
+      projectId: projectId,
+      range: range,
     );
-  });
-
-  Future<void> deleteProject(String id) async {
-    await _db.delete('projects', where: 'id = ?', whereArgs: [id]);
+    return grouped[projectId] ?? [];
   }
 
-  Future<List<DayTotal>> history(String projectId) async {
+  Future<bool> hasHistoryOutside(String projectId, WorkDateRange range) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT work_date, SUM(delta) AS minutes FROM time_operations
-      WHERE project_id = ? GROUP BY work_date ORDER BY work_date DESC
-    ''',
-      [projectId],
+      SELECT 1 FROM time_operations
+      WHERE project_id = ? AND (work_date < ? OR work_date > ?) LIMIT 1
+      ''',
+      [projectId, range.start.toString(), range.end.toString()],
     );
-    return rows
-        .map(
-          (row) => DayTotal(
-            WorkDate.parse(row['work_date']! as String),
-            row['minutes']! as int,
-          ),
-        )
-        .toList();
+    return rows.isNotEmpty;
+  }
+
+  Future<WeeklySummary> weeklySummary() async {
+    final date = today;
+    final week = StatisticsScale.week.rangeContaining(date);
+    final quarterStart = StatisticsScale.quarter.rangeContaining(date).start;
+    // Cover both the full display week and the longest current goal period.
+    final historyRange = WorkDateRange(
+      quarterStart.isBefore(week.start) ? quarterStart : week.start,
+      week.end,
+    );
+    final (projects, history) = await _statisticsData(
+      historyRange,
+      activeOnly: true,
+    );
+    return calculateWeeklySummary(date, projects, history);
+  }
+
+  Future<StatisticsReport> statistics(
+    StatisticsScale scale, {
+    String? projectId,
+    WorkDate? asOf,
+  }) async {
+    final date = asOf ?? today;
+    final range = WorkDateRange(scale.rangeContaining(date).start.monday, date);
+    final (projects, history) = await _statisticsData(
+      range,
+      projectId: projectId,
+      goalAsOf: projectId == null ? null : date,
+    );
+    return calculateStatistics(
+      scale,
+      date,
+      projects,
+      history,
+      goalProject: projectId == null ? null : projects.single,
+    );
+  }
+
+  Future<StatisticsTotals> projectStatistics(
+    String projectId,
+    WorkDateRange range, {
+    WorkDate? asOf,
+  }) async {
+    final date = asOf ?? today;
+    final end = range.end.isBefore(date) ? range.end : date;
+    final start = range.start.monday;
+    final (projects, history) = await _statisticsData(
+      WorkDateRange(start.isBefore(end) ? start : end, end),
+      projectId: projectId,
+    );
+    return calculateHistoricalTotals(range, projects, history, asOf: date);
+  }
+
+  Future<(List<Project>, Map<String, List<DayTotal>>)> _statisticsData(
+    WorkDateRange range, {
+    String? projectId,
+    bool activeOnly = false,
+    WorkDate? goalAsOf,
+  }) => _db.transaction((txn) async {
+    final rows = await txn.query(
+      'projects',
+      where: projectId == null ? null : 'id = ?',
+      whereArgs: projectId == null ? null : [projectId],
+      orderBy: 'created_on, rowid',
+    );
+    final projects = rows.map(_readProject).toList();
+    if (projectId != null && projects.isEmpty) throw const ProjectUnavailable();
+    WorkDateRange? goalRange;
+    if (goalAsOf != null) {
+      final goal = projectGoalPeriod(projects.single, goalAsOf);
+      if (goal != null) {
+        final goalEnd = goal.end.isBefore(goalAsOf) ? goal.end : goalAsOf;
+        if (goal.start.isBefore(range.start) || goalEnd.isAfter(range.end)) {
+          goalRange = WorkDateRange(goal.start, goalEnd);
+        }
+      }
+    }
+    final history = await _historyByProject(
+      txn,
+      projectId: projectId,
+      range: range,
+      additionalRange: goalRange,
+      activeOnly: activeOnly,
+    );
+    return (projects, history);
+  });
+
+  static Future<Map<String, List<DayTotal>>> _historyByProject(
+    DatabaseExecutor db, {
+    String? projectId,
+    WorkDateRange? range,
+    WorkDateRange? additionalRange,
+    bool activeOnly = false,
+  }) async {
+    final conditions = [
+      if (projectId != null) 'project_id = ?',
+      if (additionalRange != null)
+        '(work_date BETWEEN ? AND ? OR work_date BETWEEN ? AND ?)'
+      else if (range != null)
+        'work_date BETWEEN ? AND ?',
+      if (activeOnly)
+        'project_id IN (SELECT id FROM projects WHERE archived_on IS NULL)',
+    ];
+    final where = conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}';
+    final rows = await db.rawQuery(
+      '''
+      SELECT project_id, work_date, SUM(delta) AS minutes FROM time_operations
+      $where GROUP BY project_id, work_date ORDER BY work_date DESC
+      ''',
+      [
+        ?projectId,
+        if (range != null) ...[range.start.toString(), range.end.toString()],
+        if (additionalRange != null) ...[
+          additionalRange.start.toString(),
+          additionalRange.end.toString(),
+        ],
+      ],
+    );
+    final history = <String, List<DayTotal>>{};
+    for (final row in rows) {
+      final days = history.putIfAbsent(row['project_id']! as String, () => []);
+      days.add(
+        DayTotal(
+          WorkDate.parse(row['work_date']! as String),
+          row['minutes']! as int,
+        ),
+      );
+    }
+    return history;
   }
 
   Future<int> dayTotal(String projectId, WorkDate date) =>
       _total(_db, projectId, date);
 
-  Future<void> recordTime(TimeOperation operation, {int? expectedMinutes}) {
+  Future<void> recordTime(
+    TimeOperation operation, {
+    int? expectedMinutes,
+    int? generation,
+  }) {
     if (operation.source != TimeSource.manual &&
         operation.source != TimeSource.adjustment) {
       throw ArgumentError('Voice operations must be completed from the inbox');
@@ -203,12 +407,12 @@ final class GraninStore {
         (expectedMinutes == null || expectedMinutes < 0)) {
       throw ArgumentError('An adjustment requires the original day total');
     }
-    return _db.transaction((txn) async {
+    return _mutate((txn) async {
       if (await _find(txn, 'inbox', operation.id) != null) {
         throw StateError('Time operation ID is already in use');
       }
       await _writeTime(txn, operation, expectedMinutes: expectedMinutes);
-    });
+    }, generation);
   }
 
   Future<bool> _writeTime(
@@ -253,16 +457,7 @@ final class GraninStore {
 
   Future<List<InboxReport>> inbox() => _db.transaction((txn) async {
     final rows = await txn.query('inbox', orderBy: 'started_at DESC, id');
-    final candidates = await txn.query(
-      'inbox_candidates',
-      orderBy: 'project_id',
-    );
-    final candidatesByReport = <String, List<String>>{};
-    for (final row in candidates) {
-      candidatesByReport
-          .putIfAbsent(row['report_id']! as String, () => [])
-          .add(row['project_id']! as String);
-    }
+    final candidatesByReport = await _inboxCandidates(txn);
     return rows.map((row) {
       final id = row['id']! as String;
       return InboxReport(
@@ -285,7 +480,9 @@ final class GraninStore {
 
   /// Called before contacting the text endpoint. Repeated delivery preserves
   /// any processing progress already written for the same report.
-  Future<bool> enqueue(InboxReport report) => _db.transaction((txn) async {
+  Future<bool> enqueue(InboxReport report, {int? generation}) => _mutate((
+    txn,
+  ) async {
     if (report.id.isEmpty ||
         report.transcript.trim().isEmpty ||
         (report.minutes != null && report.minutes! <= 0)) {
@@ -317,13 +514,14 @@ final class GraninStore {
     });
     await _setCandidates(txn, report.id, report.candidateIds);
     return true;
-  });
+  }, generation);
 
   Future<bool> beginInboxRequest(
     String reportId,
     String requestId,
-    List<String> candidateIds,
-  ) => _db.transaction((txn) async {
+    List<String> candidateIds, {
+    int? generation,
+  }) => _mutate((txn) async {
     final updated = await txn.update(
       'inbox',
       {'request_id': requestId},
@@ -333,7 +531,7 @@ final class GraninStore {
     if (updated != 1) return false;
     await _setCandidates(txn, reportId, candidateIds);
     return true;
-  });
+  }, generation);
 
   Future<bool> updateInboxResult({
     required String reportId,
@@ -342,7 +540,8 @@ final class GraninStore {
     WorkDate? workDate,
     int? minutes,
     List<String> candidateIds = const [],
-  }) => _db.transaction((txn) async {
+    int? generation,
+  }) => _mutate((txn) async {
     final updated = await txn.update(
       'inbox',
       {
@@ -357,41 +556,45 @@ final class GraninStore {
     if (updated != 1) return false;
     await _setCandidates(txn, reportId, candidateIds);
     return true;
-  });
+  }, generation);
 
-  Future<void> discardReport(String reportId) async {
-    await _db.delete('inbox', where: 'id = ?', whereArgs: [reportId]);
-  }
+  Future<void> discardReport(String reportId, {int? generation}) =>
+      _mutate((txn) async {
+        await txn.delete('inbox', where: 'id = ?', whereArgs: [reportId]);
+      }, generation);
 
-  Future<bool> completeReport(TimeOperation operation, {String? requestId}) =>
-      _db.transaction((txn) async {
-        if (operation.source != TimeSource.review &&
-                operation.source != TimeSource.dictation ||
-            (operation.source == TimeSource.dictation && requestId == null)) {
-          throw ArgumentError('Invalid inbox completion');
-        }
-        final report = await _find(txn, 'inbox', operation.id);
-        if (report == null) {
-          // A late network reply may describe a different operation than the
-          // manual review that already completed it.
-          return false;
-        }
-        if (requestId != null && report['request_id'] != requestId) {
-          return false;
-        }
-        if (operation.source == TimeSource.dictation) {
-          final matches = await txn.query(
-            'inbox_candidates',
-            where: 'report_id = ? AND project_id = ?',
-            whereArgs: [operation.id, operation.projectId],
-            limit: 1,
-          );
-          if (matches.isEmpty) return false;
-        }
-        await _writeTime(txn, operation);
-        await txn.delete('inbox', where: 'id = ?', whereArgs: [operation.id]);
-        return true;
-      });
+  Future<bool> completeReport(
+    TimeOperation operation, {
+    String? requestId,
+    int? generation,
+  }) => _mutate((txn) async {
+    if (operation.source != TimeSource.review &&
+            operation.source != TimeSource.dictation ||
+        (operation.source == TimeSource.dictation && requestId == null)) {
+      throw ArgumentError('Invalid inbox completion');
+    }
+    final report = await _find(txn, 'inbox', operation.id);
+    if (report == null) {
+      // A late network reply may describe a different operation than the
+      // manual review that already completed it.
+      return false;
+    }
+    if (requestId != null && report['request_id'] != requestId) {
+      return false;
+    }
+    if (operation.source == TimeSource.dictation) {
+      final matches = await txn.query(
+        'inbox_candidates',
+        where: 'report_id = ? AND project_id = ?',
+        whereArgs: [operation.id, operation.projectId],
+        limit: 1,
+      );
+      if (matches.isEmpty) return false;
+    }
+    await _writeTime(txn, operation);
+    await txn.delete('inbox', where: 'id = ?', whereArgs: [operation.id]);
+    return true;
+  }, generation);
 
   static Future<int> _total(
     DatabaseExecutor txn,
@@ -459,4 +662,25 @@ final class GraninStore {
       );
     }
   }
+}
+
+void _insertClassCatalog(Batch batch) {
+  for (final option in ProjectClass.catalog) {
+    batch.insert('classes', {
+      'id': option.id,
+      'period': option.period.name,
+      'minutes': option.minutes,
+    });
+  }
+}
+
+Future<Map<String, List<String>>> _inboxCandidates(DatabaseExecutor db) async {
+  final candidates = await db.query('inbox_candidates', orderBy: 'project_id');
+  final candidatesByReport = <String, List<String>>{};
+  for (final row in candidates) {
+    candidatesByReport
+        .putIfAbsent(row['report_id']! as String, () => [])
+        .add(row['project_id']! as String);
+  }
+  return candidatesByReport;
 }

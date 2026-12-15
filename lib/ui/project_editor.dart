@@ -25,7 +25,14 @@ class _ProjectEditorState extends State<ProjectEditor> {
     text: widget.project?.description,
   );
   late String? _classId = widget.project?.classId;
+  late final int _generation;
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _generation = widget.store.generation;
+  }
 
   @override
   void dispose() {
@@ -52,6 +59,8 @@ class _ProjectEditorState extends State<ProjectEditor> {
     try {
       await action();
       if (mounted) Navigator.of(context).pop(result);
+    } on StaleStoreOperation {
+      if (mounted) Navigator.of(context).pop();
     } on ProjectUnavailable {
       if (mounted) showSaveError(context, 'Активный проект больше недоступен.');
     } catch (_) {
@@ -71,6 +80,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
         description: _description.text,
         classId: _classId,
         create: create,
+        generation: _generation,
       ),
     );
   }
@@ -138,7 +148,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
     if (mounted && confirmed == true) {
       await _commit(
         EditResult.deleted,
-        () => widget.store.deleteProject(project.id),
+        () => widget.store.deleteProject(project.id, generation: _generation),
       );
     }
   }
@@ -228,7 +238,10 @@ class _ProjectEditorState extends State<ProjectEditor> {
                               ? null
                               : () => _commit(
                                   EditResult.archived,
-                                  () => widget.store.archiveProject(project.id),
+                                  () => widget.store.archiveProject(
+                                    project.id,
+                                    generation: _generation,
+                                  ),
                                 ),
                         ),
                         const Divider(height: 1, color: GraninColors.border),

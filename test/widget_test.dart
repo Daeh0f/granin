@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:granin/data/granin_store.dart';
 import 'package:granin/data/models.dart';
 import 'package:granin/main.dart';
+import 'package:granin/ui/granin_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -106,6 +107,124 @@ void main() {
     expect(text('В архиве с 8 марта'), findsOneWidget);
   });
 
+  testWidgets('active rows refresh order and goal state after a period ends', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 3, 1, 14);
+    final store = await _open(
+      tester,
+      clock: () => now,
+      seed: (store) async {
+        for (final (id, name, classId) in [
+          ('monthly', 'Английский', 'month-60'),
+          ('bike', 'Велосипед', null),
+          ('urgent', 'Чтение', 'day-10'),
+          ('archived-first', 'Рисование', 'day-10'),
+          ('archived-second', 'Плавание', 'week-15'),
+        ]) {
+          await store.saveProject(
+            id: id,
+            name: name,
+            classId: classId,
+            create: true,
+          );
+        }
+        for (final (id, minutes) in [('monthly', 60), ('archived-first', 10)]) {
+          await store.recordTime(
+            TimeOperation(
+              id: 'time-$id',
+              projectId: id,
+              date: store.today,
+              minutes: minutes,
+              source: TimeSource.manual,
+            ),
+          );
+        }
+        await store.archiveProject('archived-second');
+        await store.archiveProject('archived-first');
+        now = DateTime(2026, 3, 8, 14);
+      },
+    );
+    final semantics = tester.ensureSemantics();
+    final reading = find.text('Чтение');
+    final bike = find.text('Велосипед');
+    final english = find.text('Английский');
+    final completed = find.bySemanticsLabel(
+      'Английский. 1 ч в месяц. За неделю 0 мин. Цель выполнена',
+    );
+    expect(tester.getTopLeft(reading).dy, lessThan(tester.getTopLeft(bike).dy));
+    expect(tester.getTopLeft(bike).dy, lessThan(tester.getTopLeft(english).dy));
+    expect(_textColor(tester, bike), GraninColors.text);
+    expect(_textColor(tester, english), const Color(0xFF526054));
+    expect(completed, findsOneWidget);
+
+    await _tap(tester, store, find.text('Архив'));
+    final drawing = find.text('Рисование');
+    final swimming = find.text('Плавание');
+    expect(
+      tester.getTopLeft(drawing).dy,
+      lessThan(tester.getTopLeft(swimming).dy),
+    );
+    expect(_textColor(tester, drawing), GraninColors.text);
+    expect(find.bySemanticsLabel(RegExp('Цель выполнена')), findsNothing);
+    await _tap(tester, store, find.text('Активные'));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    now = DateTime(2026, 4, 1, 14);
+    await tester.runAsync(() async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    await _settle(tester, store);
+    expect(_textColor(tester, english), GraninColors.text);
+    expect(completed, findsNothing);
+    expect(tester.getTopLeft(english).dy, lessThan(tester.getTopLeft(bike).dy));
+    semantics.dispose();
+  });
+
+  testWidgets('removing the class restores the regular project row', (
+    tester,
+  ) async {
+    final store = await _open(
+      tester,
+      seed: (store) async {
+        await store.saveProject(
+          id: 'english',
+          name: 'Английский',
+          classId: 'day-10',
+          create: true,
+        );
+        await store.recordTime(
+          TimeOperation(
+            id: 'lesson',
+            projectId: 'english',
+            date: store.today,
+            minutes: 10,
+            source: TimeSource.manual,
+          ),
+        );
+      },
+    );
+    final semantics = tester.ensureSemantics();
+    final completed = find.bySemanticsLabel(
+      'Английский. 10 мин в день. За неделю 10 мин. Цель выполнена',
+    );
+    expect(completed, findsOneWidget);
+    await _tap(tester, store, completed);
+    await _tap(tester, store, find.bySemanticsLabel('Редактировать'));
+    await _tap(tester, store, find.text('10 мин в день'));
+    await _tap(tester, store, find.bySemanticsLabel('Без класса'));
+    await _tap(tester, store, find.text('Сохранить'));
+    await _tap(tester, store, find.byTooltip('Назад'));
+
+    expect(_textColor(tester, find.text('Английский')), GraninColors.text);
+    expect(completed, findsNothing);
+    expect(
+      find.bySemanticsLabel('Английский. За неделю 10 мин'),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
   testWidgets('narrow screen, large text and non-multiple time correction', (
     tester,
   ) async {
@@ -118,6 +237,7 @@ void main() {
         await store.saveProject(
           id: 'test',
           name: 'Чтение на иностранном языке',
+          classId: 'day-10',
           create: true,
         );
         await store.enqueue(
@@ -142,9 +262,28 @@ void main() {
       },
     );
 
-    await _tap(tester, store, find.text('Чтение на иностранном языке'));
-      await tester.scrollUntilVisible(find.text('Вс, 8 марта'), 140);
-    await _tap(tester, store, find.text('Вс, 8 марта'));
+    final semantics = tester.ensureSemantics();
+    final project = find.text('Чтение на иностранном языке');
+    final completed = find.bySemanticsLabel(
+      'Чтение на иностранном языке. 10 мин в день. За неделю 12 мин. Цель выполнена',
+    );
+    final day = find.text('Вс, 8 марта');
+    final verticalScroll = find.byWidgetPredicate(
+      (widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down,
+    );
+    await tester.scrollUntilVisible(project, 140, scrollable: verticalScroll);
+    expect(_textColor(tester, project), const Color(0xFF526054));
+    expect(completed, findsOneWidget);
+    await _tap(tester, store, project);
+    final history = find.byKey(const PageStorageKey('project-history'));
+    await tester.scrollUntilVisible(
+      day,
+      140,
+      scrollable: find.descendant(of: history, matching: verticalScroll),
+    );
+    await tester.pumpAndSettle();
+    await _tap(tester, store, day);
     final decrement = _stepButton('−5 мин');
     await tester.scrollUntilVisible(find.text('Итог за день'), 100);
     for (final total in ['7 мин', '2 мин', '0 мин']) {
@@ -156,20 +295,33 @@ void main() {
       expect(tester.takeException(), isNull);
     }
     await _tap(tester, store, find.text('Подтвердить'));
-    await tester.scrollUntilVisible(find.text('Вс, 8 марта'), 140);
-    expect(find.text('Вс, 8 марта'), findsOneWidget);
-    expect(find.text('0 мин'), findsNWidgets(2));
+    await tester.scrollUntilVisible(day, 140, scrollable: verticalScroll);
+    expect(day, findsOneWidget);
+    expect(find.text('0 мин'), findsWidgets);
+    final tracked = await tester.runAsync(() => store.history('test'));
+    expect(tracked!.single.minutes, 0);
+    await _tap(tester, store, find.byTooltip('Назад'));
+    await tester.scrollUntilVisible(project, 140, scrollable: verticalScroll);
+    expect(_textColor(tester, project), GraninColors.text);
+    expect(find.bySemanticsLabel(RegExp('Цель выполнена')), findsNothing);
     expect(tester.takeException(), isNull);
+    semantics.dispose();
   });
 }
 
-String _visibleText(WidgetTester tester) =>
-    tester.widgetList<Text>(find.byType(Text)).map((item) => item.data).join(' | ');
+Color? _textColor(WidgetTester tester, Finder finder) =>
+    tester.widget<Text>(finder).style?.color;
+
+String _visibleText(WidgetTester tester) => tester
+    .widgetList<Text>(find.byType(Text))
+    .map((item) => item.data)
+    .join(' | ');
 
 Future<GraninStore> _open(
   WidgetTester tester, {
   Size size = const Size(393, 852),
   double textScale = 1,
+  DateTime Function()? clock,
   Future<void> Function(GraninStore)? seed,
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -182,7 +334,7 @@ Future<GraninStore> _open(
     () => GraninStore.open(
       factory: databaseFactoryFfiNoIsolate,
       databasePath: inMemoryDatabasePath,
-      clock: () => DateTime(2026, 3, 8, 14),
+      clock: clock ?? () => DateTime(2026, 3, 8, 14),
     ),
   ))!;
   addTearDown(store.close);

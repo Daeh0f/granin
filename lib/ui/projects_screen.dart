@@ -1,14 +1,22 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../data/granin_store.dart';
 import '../data/models.dart';
+import '../data/statistics.dart';
 import 'granin_theme.dart';
 import 'labels.dart';
 import 'project_editor.dart';
 import 'project_history.dart';
+import 'settings_screen.dart';
+import 'statistics_screen.dart';
+import 'weekly_summary_card.dart';
 
 enum _Section { active, archived, inbox }
+
+typedef _ProjectsContent = (WeeklySummary, List<InboxReport>);
 
 class ProjectsScreen extends StatefulWidget {
   const ProjectsScreen({required this.store, super.key});
@@ -20,11 +28,43 @@ class ProjectsScreen extends StatefulWidget {
 }
 
 class _ProjectsScreenState extends State<ProjectsScreen> {
-  late Future<(List<Project>, List<InboxReport>)> _content = _load();
+  late Future<_ProjectsContent> _content;
+  late WorkDate _loadedDay;
+  late final AppLifecycleListener _lifecycle;
+  Timer? _midnight;
   _Section _section = _Section.active;
 
-  Future<(List<Project>, List<InboxReport>)> _load() async =>
-      (await widget.store.projects(), await widget.store.inbox());
+  @override
+  void initState() {
+    super.initState();
+    _content = _load();
+    _lifecycle = AppLifecycleListener(onResume: _checkDay);
+    _scheduleMidnight();
+  }
+
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<_ProjectsContent> _load() async {
+    _loadedDay = widget.store.today;
+    return (await widget.store.weeklySummary(), await widget.store.inbox());
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    final now = DateTime.now();
+    final nextDay = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(nextDay.difference(now), _checkDay);
+  }
+
+  void _checkDay() {
+    if (widget.store.today != _loadedDay) _refresh(null);
+    _scheduleMidnight();
+  }
 
   void _refresh(EditResult? result) {
     setState(() {
@@ -53,19 +93,55 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (mounted) _refresh(result);
   }
 
+  Future<void> _openStatistics() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => StatisticsScreen(store: widget.store)),
+    );
+    if (mounted) _refresh(null);
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          store: widget.store,
+          onRestored: _reloadAfterRestore,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _reloadAfterRestore() async {
+    final reloaded = _load();
+    setState(() {
+      _section = _Section.active;
+      _content = reloaded;
+    });
+    try {
+      await reloaded;
+    } catch (_) {
+      // The list shows its retry action if reading the new data fails.
+    }
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder(
+    key: ValueKey(widget.store.generation),
     future: _content,
     builder: (context, snapshot) {
-      final (projects, reports) =
-          snapshot.data ?? (<Project>[], <InboxReport>[]);
-      final ready =
-          snapshot.connectionState == ConnectionState.done && snapshot.hasData;
+      final (summary, reports) = snapshot.data ?? (null, <InboxReport>[]);
+      final projects = summary?.projects ?? const <Project>[];
+      final ready = snapshot.hasData;
       final inbox = _section == _Section.inbox;
       final archive = _section == _Section.archived;
       final visible = projects
           .where((project) => project.isArchived == archive)
           .toList();
+      final projectCount = visible.length;
+      final projectHeading = (summary?.roundedLoadPercent ?? 0) <= 100
+          ? 'Время по проектам'
+          : 'Время по $projectCount '
+                '${projectCount % 10 == 1 && projectCount % 100 != 11 ? 'проекту' : 'проектам'}';
       return GraninPage(
         bottom: _BottomNav(
           inboxSelected: inbox,
@@ -79,12 +155,35 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           children: [
             Padding(
               padding: graninGutter.add(
-                const EdgeInsets.only(top: 8, bottom: 12),
+                inbox
+                    ? const EdgeInsets.only(top: 8, bottom: 12)
+                    : const EdgeInsets.only(top: 12, bottom: 16),
               ),
-              child: Semantics(
-                header: true,
-                child: Text(inbox ? 'Разбор' : 'Проекты', style: heading(37)),
-              ),
+              child: inbox
+                  ? Semantics(
+                      header: true,
+                      child: Text('Разбор', style: heading(37)),
+                    )
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text('Проекты', style: heading(37)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        GraninIconButton(
+                          label: 'Настройки',
+                          icon: PhosphorIconsRegular.slidersHorizontal,
+                          onPressed: _openSettings,
+                        ),
+                      ],
+                    ),
             ),
             if (!inbox)
               Padding(
@@ -110,28 +209,82 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   ? const Center(child: CircularProgressIndicator())
                   : inbox
                   ? _InboxList(reports)
-                  : visible.isEmpty
-                  ? _EmptyProjects(
-                      archive: archive,
-                      anyProjects: projects.isNotEmpty,
-                    )
-                  : ListView(
-                      key: PageStorageKey(_section),
-                      padding: graninGutter.add(
-                        const EdgeInsets.symmetric(vertical: 20),
-                      ),
-                      children: [
-                        if (!archive) ...[
-                          Text('Время по проектам', style: heading(18)),
-                          const SizedBox(height: 12),
-                        ],
-                        for (final project in visible) ...[
-                          _ProjectRow(
-                            project: project,
-                            today: widget.store.today,
-                            onTap: () => _open(project),
+                  : CustomScrollView(
+                      key: PageStorageKey((_section, widget.store.generation)),
+                      slivers: [
+                        if (!archive && summary != null && summary.hasProjects)
+                          SliverPadding(
+                            padding: graninGutter.add(
+                              const EdgeInsets.only(top: 20),
+                            ),
+                            sliver: SliverToBoxAdapter(
+                              child: WeeklySummaryCard(
+                                summary: summary,
+                                onTap: _openStatistics,
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: 8),
+                        if (visible.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: _EmptyProjects(
+                              archive: archive,
+                              anyProjects: projects.isNotEmpty,
+                            ),
+                          )
+                        else ...[
+                          if (!archive)
+                            SliverPadding(
+                              padding: graninGutter.add(
+                                const EdgeInsets.only(top: 14, bottom: 12),
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: Semantics(
+                                  header: true,
+                                  child: Text(
+                                    projectHeading,
+                                    style: heading(18)
+                                        .copyWith(height: 29 / 18),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          SliverPadding(
+                            padding: graninGutter.add(
+                              EdgeInsets.only(
+                                top: archive ? 20 : 0,
+                                bottom: 20,
+                              ),
+                            ),
+                            sliver: SliverList.separated(
+                              itemCount: visible.length,
+                              findItemIndexCallback: (key) {
+                                final id = (key as ValueKey<String>).value;
+                                final index = visible.indexWhere(
+                                  (project) => project.id == id,
+                                );
+                                return index < 0 ? null : index;
+                              },
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final project = visible[index];
+                                return _ProjectRow(
+                                  key: ValueKey(project.id),
+                                  project: project,
+                                  today: widget.store.today,
+                                  minutes: archive
+                                      ? null
+                                      : summary?.actualMinutesByProject[project
+                                                .id] ??
+                                            0,
+                                  goalMet:
+                                      summary?.isGoalMet(project.id) ?? false,
+                                  onTap: () => _open(project),
+                                );
+                              },
+                            ),
+                          ),
                         ],
                       ],
                     ),
@@ -336,49 +489,41 @@ class _EmptyProjects extends StatelessWidget {
   final bool anyProjects;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => SingleChildScrollView(
-      padding: graninGutter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: constraints.maxHeight),
-        child: Align(
-          alignment: const Alignment(0, -0.22),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!archive) ...[
-                  Image.asset(
-                    'assets/images/empty-projects.png',
-                    width: 140,
-                    height: 140,
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                Text(
-                  archive
-                      ? 'Архив пока пуст'
-                      : anyProjects
-                      ? 'Нет активных проектов'
-                      : 'Пока нет проектов',
-                  style: heading(23),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  archive
-                      ? 'Здесь появятся проекты, которые вы архивируете.'
-                      : anyProjects
-                      ? 'Создайте проект, чтобы\nучитывать время работы над ним.'
-                      : 'Создайте первый проект, чтобы\nучитывать время работы над ним.',
-                  style: body(archive ? 16 : 14, color: GraninColors.secondary),
-                  textAlign: TextAlign.center,
-                ),
-              ],
+  Widget build(BuildContext context) => Align(
+    alignment: const Alignment(0, -0.22),
+    child: Padding(
+      padding: graninGutter.add(const EdgeInsets.symmetric(vertical: 20)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!archive) ...[
+            Image.asset(
+              'assets/images/empty-projects.png',
+              width: 140,
+              height: 140,
             ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            archive
+                ? 'Архив пока пуст'
+                : anyProjects
+                ? 'Нет активных проектов'
+                : 'Пока нет проектов',
+            style: heading(23),
+            textAlign: TextAlign.center,
           ),
-        ),
+          const SizedBox(height: 14),
+          Text(
+            archive
+                ? 'Здесь появятся проекты, которые вы архивируете.'
+                : anyProjects
+                ? 'Создайте проект, чтобы\nучитывать время работы над ним.'
+                : 'Создайте первый проект, чтобы\nучитывать время работы над ним.',
+            style: body(archive ? 16 : 14, color: GraninColors.secondary),
+            textAlign: TextAlign.center,
+          ),
+        ],
       ),
     ),
   );
@@ -388,11 +533,16 @@ class _ProjectRow extends StatelessWidget {
   const _ProjectRow({
     required this.project,
     required this.today,
+    required this.minutes,
+    required this.goalMet,
     required this.onTap,
+    required super.key,
   });
 
   final Project project;
   final WorkDate today;
+  final int? minutes;
+  final bool goalMet;
   final VoidCallback onTap;
 
   @override
@@ -404,16 +554,34 @@ class _ProjectRow extends StatelessWidget {
         : projectClass == null
         ? null
         : classLabel(projectClass);
-    return GraninCard(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
-      radius: 16,
+    final actual = minutes == null ? null : durationLabel(minutes!);
+    final textColor = goalMet
+        ? GraninColors.completedProjectText
+        : GraninColors.text;
+    return Semantics(
+      button: true,
+      label: [
+        project.name,
+        ?subtitle,
+        if (actual != null) 'За неделю $actual',
+        if (goalMet) 'Цель выполнена',
+      ].join('. '),
+      hint: 'Открыть проект',
+      excludeSemantics: true,
       onTap: onTap,
-      child: Row(
-        children: [
-          ExcludeSemantics(
-            child: DecoratedBox(
+      child: GraninCard(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
+        radius: 16,
+        color: goalMet ? GraninColors.completedProjectCard : GraninColors.card,
+        borderColor: GraninColors.border,
+        onTap: onTap,
+        child: Row(
+          children: [
+            DecoratedBox(
               decoration: BoxDecoration(
-                color: GraninColors.monogram,
+                color: goalMet
+                    ? GraninColors.completedProjectMonogram
+                    : GraninColors.monogram,
                 borderRadius: BorderRadius.circular(13),
               ),
               child: SizedBox.square(
@@ -422,38 +590,60 @@ class _ProjectRow extends StatelessWidget {
                   child: Text(
                     project.name.characters.first.toUpperCase(),
                     maxLines: 1,
-                    style: heading(19, color: GraninColors.forest),
+                    style: heading(
+                      18,
+                      color: goalMet ? textColor : GraninColors.forest,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  project.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: body(17, weight: FontWeight.w700),
-                ),
-                if (subtitle != null)
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    subtitle,
-                    style: body(12, color: GraninColors.secondary),
+                    project.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: body(17, weight: FontWeight.w700, color: textColor),
                   ),
-              ],
+                  if (subtitle != null)
+                    Text(
+                      subtitle,
+                      style: body(
+                        12,
+                        color: goalMet
+                            ? GraninColors.completedProjectSubtitle
+                            : GraninColors.secondary,
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          const Icon(
-            PhosphorIconsRegular.caretRight,
-            size: 16,
-            color: GraninColors.icon,
-          ),
-        ],
+            if (actual != null) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  actual,
+                  textAlign: TextAlign.end,
+                  style: body(14, weight: FontWeight.w700, color: textColor),
+                ),
+              ),
+            ],
+            const SizedBox(width: 4),
+            Icon(
+              PhosphorIconsRegular.caretRight,
+              size: 15,
+              color: goalMet
+                  ? GraninColors.completedProjectIcon
+                  : GraninColors.icon,
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -22,9 +22,9 @@ void main() {
   });
   runApp(
     GraninApp(
-      database: _fixture.isEmpty
-          ? GraninStore.open()
-          : VisualFixture.open(_fixture),
+      database: kDebugMode && _fixture.isNotEmpty
+          ? VisualFixture.open(_fixture)
+          : GraninStore.open(),
     ),
   );
 }

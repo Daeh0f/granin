@@ -5,6 +5,7 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../data/granin_store.dart';
 import '../data/models.dart';
+import '../data/statistics.dart';
 import 'granin_theme.dart';
 import 'labels.dart';
 
@@ -12,18 +13,21 @@ class TimeCalendar extends StatefulWidget {
   const TimeCalendar({
     required this.projectName,
     required this.today,
+    this.range,
     super.key,
   });
 
   final String projectName;
   final WorkDate today;
+  final WorkDateRange? range;
 
   @override
   State<TimeCalendar> createState() => _TimeCalendarState();
 }
 
 class _TimeCalendarState extends State<TimeCalendar> {
-  late DateTime _month = DateTime.utc(widget.today.year, widget.today.month);
+  WorkDate get _lastDate => widget.range?.end ?? widget.today;
+  late DateTime _month = DateTime.utc(_lastDate.year, _lastDate.month);
 
   void _moveMonth(int offset) {
     setState(() => _month = DateTime.utc(_month.year, _month.month + offset));
@@ -33,8 +37,12 @@ class _TimeCalendarState extends State<TimeCalendar> {
   Widget build(BuildContext context) {
     final firstColumn = _month.weekday - DateTime.monday;
     final daysInMonth = DateTime.utc(_month.year, _month.month + 1, 0).day;
+    final firstDate = widget.range?.start;
+    final firstMonth =
+        _month.year == (firstDate?.year ?? 1) &&
+        _month.month == (firstDate?.month ?? 1);
     final lastMonth =
-        _month.year == widget.today.year && _month.month == widget.today.month;
+        _month.year == _lastDate.year && _month.month == _lastDate.month;
     return GraninPage(
       child: Column(
         children: [
@@ -59,9 +67,7 @@ class _TimeCalendarState extends State<TimeCalendar> {
                     GraninIconButton(
                       label: 'Предыдущий месяц',
                       icon: PhosphorIconsRegular.caretLeft,
-                      onPressed: _month.year == 1 && _month.month == 1
-                          ? null
-                          : () => _moveMonth(-1),
+                      onPressed: firstMonth ? null : () => _moveMonth(-1),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -138,17 +144,21 @@ class _TimeCalendarState extends State<TimeCalendar> {
   }
 
   Widget _dateButton(WorkDate date) {
-    final future = date.isAfter(widget.today);
+    final first = widget.range?.start;
+    final selectable =
+        !date.isAfter(widget.today) &&
+        !date.isAfter(_lastDate) &&
+        (first == null || !date.isBefore(first));
     final today = date == widget.today;
     return Semantics(
       label: '${dateLabel(date, widget.today)}${today ? ', сегодня' : ''}',
       button: true,
-      enabled: !future,
+      enabled: selectable,
       excludeSemantics: true,
-      onTap: future ? null : () => Navigator.pop(context, date),
+      onTap: selectable ? () => Navigator.pop(context, date) : null,
       child: TextButton(
         key: ValueKey(date.toString()),
-        onPressed: future ? null : () => Navigator.pop(context, date),
+        onPressed: selectable ? () => Navigator.pop(context, date) : null,
         style: TextButton.styleFrom(
           minimumSize: const Size(0, 48),
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -171,6 +181,7 @@ class TimeEditor extends StatefulWidget {
     required this.project,
     required this.day,
     required this.add,
+    required this.generation,
     super.key,
   });
 
@@ -178,6 +189,7 @@ class TimeEditor extends StatefulWidget {
   final Project project;
   final DayTotal day;
   final bool add;
+  final int generation;
 
   @override
   State<TimeEditor> createState() => _TimeEditorState();
@@ -204,8 +216,11 @@ class _TimeEditorState extends State<TimeEditor> {
           source: widget.add ? TimeSource.manual : TimeSource.adjustment,
         ),
         expectedMinutes: widget.add ? null : _original,
+        generation: widget.generation,
       );
       if (mounted) Navigator.of(context).pop(true);
+    } on StaleStoreOperation {
+      if (mounted) Navigator.of(context).pop();
     } on TimeConflict catch (error) {
       if (!mounted) return;
       setState(() {

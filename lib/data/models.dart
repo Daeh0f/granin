@@ -37,11 +37,13 @@ final class WorkDate implements Comparable<WorkDate> {
   WorkDate get monday => plusDays(DateTime.monday - weekday);
   WorkDate plusDays(int days) =>
       WorkDate.local(_date.add(Duration(days: days)));
+  int daysUntil(WorkDate other) => other._date.difference(_date).inDays;
 
   @override
   int compareTo(WorkDate other) => _date.compareTo(other._date);
 
   bool isAfter(WorkDate other) => compareTo(other) > 0;
+  bool isBefore(WorkDate other) => compareTo(other) < 0;
 
   @override
   bool operator ==(Object other) => other is WorkDate && _date == other._date;
