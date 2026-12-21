@@ -1,7 +1,7 @@
 name: granin
-description: "Личный учёт времени по проектам"
+description: "Личный учёт времени по амбициям"
 publish_to: 'none'
-version: 0.1.0+5
+version: 0.1.1+8
 
 environment:
   sdk: ^3.14.2
@@ -23,6 +23,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/empty-projects.png
+    - assets/images/parser-settings-icon.png
     - assets/fonts/Montserrat-OFL.txt
     - assets/fonts/NotoSans-OFL.txt
   fonts:

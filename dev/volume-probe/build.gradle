@@ -1,0 +1,15 @@
+plugins {
+    id 'com.android.application' version '9.3.1'
+    id 'org.jetbrains.kotlin.android' version '2.4.20' apply false
+}
+
+android {
+    namespace = 'dev.granin.volumeprobe'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'dev.granin.volumeprobe'
+        minSdk = 26
+        targetSdk = 36
+    }
+}

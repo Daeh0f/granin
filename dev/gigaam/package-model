@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Build the offline Android model ZIP from the verified local GigaAM export."""
+
+import argparse
+import hashlib
+import tempfile
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+
+def main():
+    script_dir = Path(__file__).resolve().parent
+    repo = script_dir.parent.parent
+    default_output = repo / "build/outputs/granin-model-transition/gigaam-v4-onnx-int8.zip"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", nargs="?", type=Path, default=default_output)
+    output = parser.parse_args().output.resolve()
+
+    model_dir = repo / "android/app/gigaam-assets/gigaam"
+    license_path = repo / "android/app/src/main/assets/notices/GigaAM-MIT.txt"
+    files = []
+    for line in (script_dir / "SHA256SUMS").read_text(encoding="ascii").splitlines():
+        checksum, name = line.split()
+        files.append((model_dir / name, checksum))
+    files.append((license_path, None))
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as stage:
+        archive = Path(stage) / output.name
+        try:
+            with ZipFile(archive, "w") as zip_file:
+                for source_path, checksum in files:
+                    entry = ZipInfo(f"gigaam/{source_path.name}")
+                    entry.create_system = 3  # Store the same UNIX permissions on every host.
+                    entry.external_attr = 0o100644 << 16
+                    entry.compress_type = ZIP_DEFLATED
+                    digest = hashlib.sha256()
+                    with source_path.open("rb") as source, zip_file.open(entry, "w") as payload:
+                        for block in iter(lambda: source.read(1024 * 1024), b""):
+                            digest.update(block)
+                            payload.write(block)
+                    if checksum is not None and digest.hexdigest() != checksum:
+                        raise ValueError(f"SHA-256 mismatch: {source_path}")
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Could not package GigaAM v4: {error}\n")
+        archive.replace(output)
+    print(output)
+
+
+if __name__ == "__main__":
+    main()

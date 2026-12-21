@@ -10,6 +10,9 @@ val releaseKeystore = signingDirectory.resolve("release.p12")
 val releasePasswordFile = signingDirectory.resolve("release-password")
 val releasePassword = providers.fileContents(layout.file(providers.provider { releasePasswordFile }))
     .asText.orNull?.trim().orEmpty()
+val dictationProbe = providers.gradleProperty("target").orNull
+    ?.replace('\\', '/')
+    ?.endsWith("lib/dev/dictation_probe.dart") == true
 
 android {
     namespace = "dev.granin.app"
@@ -23,12 +26,11 @@ android {
 
     defaultConfig {
         applicationId = "dev.granin.app"
+        manifestPlaceholders["dictationHotkeyEnabled"] = (!dictationProbe).toString()
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // Use the build number from pubspec.yaml. Keep the same version code in ABI splits
+        // by passing --android-project-arg=force-version-code-ignoring-abi=true to Flutter.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -45,7 +47,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = if (dictationProbe) ".dictationprobe" else ".debug"
         }
         getByName("profile") {
             applicationIdSuffix = ".debug"
@@ -54,6 +56,17 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
+
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 val checkReleaseSigning = tasks.register("checkReleaseSigning") {

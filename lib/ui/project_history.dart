@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
@@ -24,6 +26,21 @@ class _ProjectHistoryState extends State<ProjectHistory> {
   late Project _project = widget.project;
   StatisticsScale _scale = StatisticsScale.week;
   late Future<_ProjectPeriod> _history = _load();
+  late final StreamSubscription<String> _automaticTimeChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    _automaticTimeChanges = widget.store.automaticTimeChanges
+        .where((projectId) => projectId == _project.id)
+        .listen((_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_automaticTimeChanges.cancel());
+    super.dispose();
+  }
 
   Future<_ProjectPeriod> _load() async {
     final scale = _scale;
@@ -269,6 +286,21 @@ class ProjectRecordsScreen extends StatefulWidget {
 
 class _ProjectRecordsScreenState extends State<ProjectRecordsScreen> {
   late Future<(StatisticsTotals?, List<DayTotal>)> _history = _load();
+  late final StreamSubscription<String> _automaticTimeChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    _automaticTimeChanges = widget.store.automaticTimeChanges
+        .where((projectId) => projectId == widget.project.id)
+        .listen((_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_automaticTimeChanges.cancel());
+    super.dispose();
+  }
 
   Future<(StatisticsTotals?, List<DayTotal>)> _load() async {
     final range = widget.range;
@@ -295,7 +327,7 @@ class _ProjectRecordsScreenState extends State<ProjectRecordsScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const ScreenHeader('Записи проекта', titleSize: 28),
+        const ScreenHeader('Записи амбиции', titleSize: 28),
         Expanded(
           child: FutureBuilder(
             future: _history,

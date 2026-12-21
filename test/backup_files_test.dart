@@ -40,7 +40,7 @@ void main() {
   test('open returns the selected document or null for cancellation', () async {
     const displayName = 'Резервная копия.json';
     for (final opened in [
-      {'path': path, 'displayName': displayName},
+      {'sourceId': 'document1', 'displayName': displayName},
       null,
     ]) {
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -52,11 +52,58 @@ void main() {
       if (opened == null) {
         expect(result, isNull);
       } else {
-        expect(result?.file.path, path);
         expect(result?.displayName, displayName);
       }
     }
   });
+
+  test(
+    'selected backup is streamed in order, closed once, and cannot be reopened',
+    () async {
+      final calls = <String>[];
+      final chunks = [
+        Uint8List.fromList([1, 2]),
+        Uint8List.fromList([3]),
+      ];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'open') {
+          return {'sourceId': 'document', 'displayName': 'Копия'};
+        }
+        expect(call.arguments, 'document');
+        if (call.method == 'read' && chunks.isNotEmpty) {
+          return chunks.removeAt(0);
+        }
+        return null;
+      });
+      final source = (await files.open())!;
+      expect(await source.read().toList(), [
+        [1, 2],
+        [3],
+      ]);
+      await source.close();
+      expect(calls, ['open', 'read', 'read', 'read', 'close']);
+      await expectLater(source.read(), emitsError(isA<StateError>()));
+    },
+  );
+
+  test(
+    'cancelling consumption closes the source before any further read',
+    () async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'open' => {'sourceId': 'one', 'displayName': 'Копия'},
+          'read' => Uint8List.fromList([1]),
+          _ => null,
+        };
+      });
+      final source = (await files.open())!;
+      expect(await source.read().first, [1]);
+      expect(calls, ['open', 'read', 'close']);
+    },
+  );
 
   test(
     'disk-space and transport failures retain their platform codes',
@@ -79,7 +126,7 @@ void main() {
     },
   );
 
-  test('incomplete staging replies are reported as errors', () async {
+  test('incomplete channel replies are reported as errors', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       return call.method == 'createTemporaryFile' ? null : {'path': path};
     });

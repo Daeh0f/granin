@@ -15,8 +15,8 @@ void main() {
     final date = find.byKey(const ValueKey('2026-03-08'));
     final dateLabel = text('Вс, 8 марта');
 
-    expect(text('Пока нет проектов'), findsOneWidget);
-    await _tap(tester, store, text('Новый проект'));
+    expect(text('Пока нет амбиций'), findsOneWidget);
+    await _tap(tester, store, text('Новая амбиция'));
     expect(tester.widget<FilledButton>(_button('Сохранить')).onPressed, isNull);
     await tester.enterText(find.byType(TextField).first, '  Granin  ');
     await tester.enterText(find.byType(TextField).last, '   Учёт времени  ');
@@ -88,10 +88,10 @@ void main() {
     expect(dateLabel, findsOneWidget);
 
     await _tap(tester, store, find.bySemanticsLabel('Редактировать'));
-    final delete = text('Удалить проект');
+    final delete = text('Удалить амбицию');
     await tester.ensureVisible(delete);
     await _tap(tester, store, delete);
-    expect(text('Удалить проект?'), findsOneWidget);
+    expect(text('Удалить амбицию?'), findsOneWidget);
     await _tap(tester, store, text('Отмена'));
     await tester.ensureVisible(text('Архивировать'));
     await _tap(tester, store, text('Архивировать'));

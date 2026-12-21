@@ -24,6 +24,10 @@ final class StaleStoreOperation implements Exception {
   const StaleStoreOperation();
 }
 
+final class LegacyInboxOnDevice implements Exception {
+  const LegacyInboxOnDevice();
+}
+
 final class UnsupportedBackupVersion extends FormatException {
   const UnsupportedBackupVersion()
     : super('Версия резервной копии не поддерживается.');
@@ -39,6 +43,15 @@ final class GraninStore {
   final DateTime Function() _clock;
   Future<void> _mutationTail = Future<void>.value();
   int _generation = 0;
+  final _inbox = <String, InboxReport>{};
+  final _inboxChanges = StreamController<void>.broadcast();
+  final _automaticTimeChanges = StreamController<String>.broadcast();
+
+  Stream<void> get inboxChanges => _inboxChanges.stream;
+  Stream<String> get automaticTimeChanges => _automaticTimeChanges.stream;
+
+  /// Runs after applying the staged data, before committing its transaction.
+  Future<void> Function()? beforeBackupCommit;
 
   /// Capture this value when beginning a draft or an asynchronous request and
   /// pass it back with every mutation that results from that work.
@@ -135,25 +148,37 @@ final class GraninStore {
   }
 
   Future<void> validateBackupFile(File file) =>
-      _withStagedBackup(_factory, file, (_) async {});
+      _withStagedBackup(_factory, file.openRead(), (_) async {});
 
   Future<void> restoreBackupFile(File file) => _scheduleMutation(
-    () => _withStagedBackup(_factory, file, (staged) async {
-      await _db.transaction((txn) => _replaceBackup(txn, staged));
-      _generation++;
-    }),
+    () => _withStagedBackup(_factory, file.openRead(), _restoreStaged),
   );
+
+  /// Validates a source once and keeps only the staged data across confirmation.
+  /// The callback must await any invocation of the provided restore operation.
+  Future<T> withPreparedBackup<T>(
+    Stream<List<int>> bytes,
+    Future<T> Function(Future<void> Function() restore) use,
+  ) => _withStagedBackup(
+    _factory,
+    bytes,
+    (staged) => use(() => _scheduleMutation(() => _restoreStaged(staged))),
+  );
+
+  Future<void> _restoreStaged(Database staged) async {
+    await _db.transaction((txn) async {
+      await _replaceBackup(txn, staged);
+      await beforeBackupCommit?.call();
+    });
+    _generation++;
+    _inbox.clear();
+    _inboxChanges.add(null);
+  }
 
   Future<T> _mutate<T>(
     Future<T> Function(Transaction) action,
     int? generation,
-  ) {
-    final expectedGeneration = generation ?? _generation;
-    return _scheduleMutation(() {
-      if (expectedGeneration != _generation) throw const StaleStoreOperation();
-      return _db.transaction(action);
-    });
-  }
+  ) => _mutateForGeneration(generation, () => _db.transaction(action));
 
   // Keep the commit and the generation change ahead of the next mutation.
   Future<T> _scheduleMutation<T>(Future<T> Function() action) {
@@ -165,7 +190,12 @@ final class GraninStore {
     return result;
   }
 
-  Future<void> close() => _db.close();
+  Future<void> close() => _scheduleMutation(() async {
+    _inbox.clear();
+    await _inboxChanges.close();
+    await _automaticTimeChanges.close();
+    await _db.close();
+  });
 
   Future<List<Project>> projects() async {
     final rows = await _db.query('projects', orderBy: 'created_on, rowid');
@@ -408,17 +438,19 @@ final class GraninStore {
       throw ArgumentError('An adjustment requires the original day total');
     }
     return _mutate((txn) async {
-      if (await _find(txn, 'inbox', operation.id) != null) {
+      if (_inbox.containsKey(operation.id)) {
         throw StateError('Time operation ID is already in use');
       }
       await _writeTime(txn, operation, expectedMinutes: expectedMinutes);
     }, generation);
   }
 
-  Future<bool> _writeTime(
+  // Returns the project name at commit time, or null for an identical retry.
+  Future<String?> _writeTime(
     DatabaseExecutor txn,
     TimeOperation operation, {
     int? expectedMinutes,
+    WorkDate? lastWorkDate,
   }) async {
     if (operation.id.isEmpty ||
         operation.minutes == 0 ||
@@ -435,166 +467,219 @@ final class GraninStore {
     final existing = await _find(txn, 'time_operations', operation.id);
     if (existing != null) {
       if (fields.entries.every((field) => existing[field.key] == field.value)) {
-        return false;
+        return null;
       }
       throw StateError('Time operation ID is already in use');
     }
-    if (operation.date.isAfter(today)) {
+    if (operation.date.isAfter(lastWorkDate ?? today)) {
       throw ArgumentError('Work date cannot be in the future');
     }
-    _requireActive(await _find(txn, 'projects', operation.projectId));
+    final project = await _find(txn, 'projects', operation.projectId);
+    _requireActive(project);
     final current = await _total(txn, operation.projectId, operation.date);
     if (expectedMinutes != null && current != expectedMinutes ||
         current + operation.minutes < 0) {
       throw TimeConflict(current);
     }
     await txn.insert('time_operations', fields);
-    return true;
+    return project!['name']! as String;
   }
 
-  Future<int> inboxCount() async =>
-      Sqflite.firstIntValue(await _db.rawQuery('SELECT COUNT(*) FROM inbox'))!;
+  Future<int> inboxCount() async => _inbox.length;
 
-  Future<List<InboxReport>> inbox() => _db.transaction((txn) async {
-    final rows = await txn.query('inbox', orderBy: 'started_at DESC, id');
-    final candidatesByReport = await _inboxCandidates(txn);
-    return rows.map((row) {
-      final id = row['id']! as String;
-      return InboxReport(
-        id: id,
-        startedAt: DateTime.fromMillisecondsSinceEpoch(
-          row['started_at']! as int,
-          isUtc: true,
+  Future<List<InboxReport>> inbox() async {
+    if (_inbox.isEmpty) return [];
+    final activeIds = (await activeProjects())
+        .map((project) => project.id)
+        .toSet();
+    return [
+      for (final report in _inbox.values)
+        _withInboxResult(
+          report,
+          requestId: report.requestId,
+          reason: report.reason,
+          workDate: report.workDate,
+          minutes: report.minutes,
+          candidateIds: report.candidateIds.where(activeIds.contains),
         ),
-        localDate: WorkDate.parse(row['local_date']! as String),
-        timeZoneOffset: Duration(seconds: row['utc_offset_seconds']! as int),
-        transcript: row['transcript']! as String,
-        workDate: _dateOrNull(row['work_date']),
-        minutes: row['minutes'] as int?,
-        reason: row['reason']! as String,
-        requestId: row['request_id'] as String?,
-        candidateIds: List.unmodifiable(candidatesByReport[id] ?? []),
-      );
-    }).toList();
-  });
-
-  /// Called before contacting the text endpoint. Repeated delivery preserves
-  /// any processing progress already written for the same report.
-  Future<bool> enqueue(InboxReport report, {int? generation}) => _mutate((
-    txn,
-  ) async {
-    if (report.id.isEmpty ||
-        report.transcript.trim().isEmpty ||
-        (report.minutes != null && report.minutes! <= 0)) {
-      throw ArgumentError('Invalid inbox report');
-    }
-    if (await _find(txn, 'time_operations', report.id) != null) return false;
-    final existing = await _find(txn, 'inbox', report.id);
-    final original = {
-      'started_at': report.startedAt.millisecondsSinceEpoch,
-      'local_date': report.localDate.toString(),
-      'utc_offset_seconds': report.timeZoneOffset.inSeconds,
-      'transcript': report.transcript,
-    };
-    if (existing != null) {
-      if (!original.entries.every(
-        (field) => existing[field.key] == field.value,
-      )) {
-        throw StateError('Report ID is already in use');
-      }
-      return false;
-    }
-    await txn.insert('inbox', {
-      'id': report.id,
-      ...original,
-      'work_date': report.workDate?.toString(),
-      'minutes': report.minutes,
-      'reason': report.reason,
-      'request_id': report.requestId,
+    ]..sort((a, b) {
+      final order = b.startedAt.compareTo(a.startedAt);
+      return order == 0 ? a.id.compareTo(b.id) : order;
     });
-    await _setCandidates(txn, report.id, report.candidateIds);
-    return true;
-  }, generation);
+  }
+
+  Future<List<Project>> activeProjects() async {
+    final rows = await _db.query(
+      'projects',
+      where: 'archived_on IS NULL',
+      orderBy: 'created_on, rowid',
+    );
+    return rows.map(_readProject).toList();
+  }
+
+  InboxReport? inboxReport(String id) => _inbox[id];
+
+  /// Keeps pending voice reports only for this process.
+  Future<bool> enqueue(InboxReport report, {int? generation}) =>
+      _mutateForGeneration(generation, () async {
+        if (report.id.isEmpty ||
+            report.transcript.trim().isEmpty ||
+            (report.minutes != null && report.minutes! <= 0)) {
+          throw ArgumentError('Invalid inbox report');
+        }
+        if (await _find(_db, 'time_operations', report.id) != null) {
+          return false;
+        }
+        final existing = _inbox[report.id];
+        if (existing != null) {
+          if (existing.startedAt != report.startedAt ||
+              existing.localDate != report.localDate ||
+              existing.timeZoneOffset != report.timeZoneOffset ||
+              existing.transcript != report.transcript) {
+            throw StateError('Report ID is already in use');
+          }
+          return false;
+        }
+        _inbox[report.id] = _withInboxResult(
+          report,
+          requestId: report.requestId,
+          reason: report.reason,
+          workDate: report.workDate,
+          minutes: report.minutes,
+          candidateIds: await _eligibleCandidateIds(report.candidateIds),
+        );
+        _inboxChanges.add(null);
+        return true;
+      });
 
   Future<bool> beginInboxRequest(
     String reportId,
     String requestId,
     List<String> candidateIds, {
     int? generation,
-  }) => _mutate((txn) async {
-    final updated = await txn.update(
-      'inbox',
-      {'request_id': requestId},
-      where: 'id = ?',
-      whereArgs: [reportId],
+  }) => _mutateForGeneration(generation, () async {
+    final report = _inbox[reportId];
+    if (report == null) return false;
+    _inbox[reportId] = _withInboxResult(
+      report,
+      requestId: requestId,
+      reason: report.reason,
+      workDate: report.workDate,
+      minutes: report.minutes,
+      candidateIds: await _eligibleCandidateIds(candidateIds),
     );
-    if (updated != 1) return false;
-    await _setCandidates(txn, reportId, candidateIds);
+    _inboxChanges.add(null);
     return true;
-  }, generation);
+  });
 
   Future<bool> updateInboxResult({
     required String reportId,
-    required String requestId,
+    required String? requestId,
     required String reason,
     WorkDate? workDate,
     int? minutes,
     List<String> candidateIds = const [],
     int? generation,
-  }) => _mutate((txn) async {
-    final updated = await txn.update(
-      'inbox',
-      {
-        'request_id': null,
-        'work_date': workDate?.toString(),
-        'minutes': minutes,
-        'reason': reason,
-      },
-      where: 'id = ? AND request_id = ?',
-      whereArgs: [reportId, requestId],
+  }) => _mutateForGeneration(generation, () async {
+    final report = _inbox[reportId];
+    if (report == null ||
+        report.requestId != requestId ||
+        (requestId == null && report.reason != 'unconfirmed')) {
+      return false;
+    }
+    if (minutes != null && minutes <= 0) throw ArgumentError('Invalid minutes');
+    _inbox[reportId] = _withInboxResult(
+      report,
+      reason: reason,
+      workDate: workDate,
+      minutes: minutes,
+      candidateIds: await _eligibleCandidateIds(candidateIds),
     );
-    if (updated != 1) return false;
-    await _setCandidates(txn, reportId, candidateIds);
+    _inboxChanges.add(null);
     return true;
-  }, generation);
+  });
 
   Future<void> discardReport(String reportId, {int? generation}) =>
-      _mutate((txn) async {
-        await txn.delete('inbox', where: 'id = ?', whereArgs: [reportId]);
-      }, generation);
+      _mutateForGeneration(generation, () async {
+        if (_inbox.remove(reportId) != null) _inboxChanges.add(null);
+      });
 
   Future<bool> completeReport(
     TimeOperation operation, {
     String? requestId,
     int? generation,
-  }) => _mutate((txn) async {
-    if (operation.source != TimeSource.review &&
-            operation.source != TimeSource.dictation ||
-        (operation.source == TimeSource.dictation && requestId == null)) {
+    bool Function()? canCommit,
+    void Function(String projectName)? onInserted,
+  }) => _mutateForGeneration(generation, () async {
+    final automatic = operation.source == TimeSource.dictation;
+    if ((!automatic && operation.source != TimeSource.review) ||
+        (automatic && requestId == null)) {
       throw ArgumentError('Invalid inbox completion');
     }
-    final report = await _find(txn, 'inbox', operation.id);
-    if (report == null) {
-      // A late network reply may describe a different operation than the
-      // manual review that already completed it.
+    final report = _inbox[operation.id];
+    if (report == null ||
+        (requestId != null && report.requestId != requestId) ||
+        (automatic && !report.candidateIds.contains(operation.projectId)) ||
+        canCommit?.call() == false) {
       return false;
     }
-    if (requestId != null && report['request_id'] != requestId) {
-      return false;
-    }
-    if (operation.source == TimeSource.dictation) {
-      final matches = await txn.query(
-        'inbox_candidates',
-        where: 'report_id = ? AND project_id = ?',
-        whereArgs: [operation.id, operation.projectId],
-        limit: 1,
+    final projectName = await _db.transaction((txn) async {
+      final name = await _writeTime(
+        txn,
+        operation,
+        lastWorkDate: automatic ? report.localDate : null,
       );
-      if (matches.isEmpty) return false;
+      if (canCommit?.call() == false) throw const StaleStoreOperation();
+      return name;
+    });
+    _inbox.remove(operation.id);
+    _inboxChanges.add(null);
+    if (automatic && projectName != null) {
+      _automaticTimeChanges.add(operation.projectId);
     }
-    await _writeTime(txn, operation);
-    await txn.delete('inbox', where: 'id = ?', whereArgs: [operation.id]);
+    if (projectName != null) onInserted?.call(projectName);
     return true;
-  }, generation);
+  });
+
+  Future<T> _mutateForGeneration<T>(
+    int? generation,
+    Future<T> Function() action,
+  ) {
+    final expectedGeneration = generation ?? _generation;
+    return _scheduleMutation(() {
+      if (expectedGeneration != _generation) throw const StaleStoreOperation();
+      return action();
+    });
+  }
+
+  Future<List<String>> _eligibleCandidateIds(List<String> candidateIds) async {
+    if (candidateIds.isEmpty) return [];
+    final activeIds = (await activeProjects())
+        .map((project) => project.id)
+        .toSet();
+    return candidateIds.toSet().where(activeIds.contains).toList()..sort();
+  }
+
+  static InboxReport _withInboxResult(
+    InboxReport report, {
+    String? requestId,
+    required String reason,
+    WorkDate? workDate,
+    int? minutes,
+    required Iterable<String> candidateIds,
+  }) => InboxReport(
+    id: report.id,
+    startedAt: report.startedAt,
+    localDate: report.localDate,
+    timeZoneOffset: report.timeZoneOffset,
+    transcript: report.transcript,
+    workDate: workDate,
+    minutes: minutes,
+    candidateIds: List.unmodifiable(candidateIds),
+    reason: reason,
+    requestId: requestId,
+    diagnosticsGeneration: report.diagnosticsGeneration,
+  );
 
   static Future<int> _total(
     DatabaseExecutor txn,
@@ -641,27 +726,6 @@ final class GraninStore {
 
   static WorkDate? _dateOrNull(Object? value) =>
       value == null ? null : WorkDate.parse(value as String);
-
-  static Future<void> _setCandidates(
-    DatabaseExecutor txn,
-    String reportId,
-    List<String> candidateIds,
-  ) async {
-    await txn.delete(
-      'inbox_candidates',
-      where: 'report_id = ?',
-      whereArgs: [reportId],
-    );
-    for (final id in candidateIds.toSet()) {
-      await txn.rawInsert(
-        '''
-        INSERT INTO inbox_candidates (report_id, project_id)
-        SELECT ?, id FROM projects WHERE id = ? AND archived_on IS NULL
-      ''',
-        [reportId, id],
-      );
-    }
-  }
 }
 
 void _insertClassCatalog(Batch batch) {
@@ -672,15 +736,4 @@ void _insertClassCatalog(Batch batch) {
       'minutes': option.minutes,
     });
   }
-}
-
-Future<Map<String, List<String>>> _inboxCandidates(DatabaseExecutor db) async {
-  final candidates = await db.query('inbox_candidates', orderBy: 'project_id');
-  final candidatesByReport = <String, List<String>>{};
-  for (final row in candidates) {
-    candidatesByReport
-        .putIfAbsent(row['report_id']! as String, () => [])
-        .add(row['project_id']! as String);
-  }
-  return candidatesByReport;
 }

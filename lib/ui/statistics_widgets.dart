@@ -510,7 +510,7 @@ class _ChartColumn extends StatelessWidget {
           totals.roundedCompletionPercent == null
               ? 'Без цели за интервал'
               : 'Выполнено ${totals.roundedCompletionPercent}%',
-        overall ? 'Открыть вклад проектов' : 'Открыть записи проекта',
+        overall ? 'Открыть вклад амбиций' : 'Открыть записи амбиции',
       ],
     ].join('. ');
     final columnColor = dark

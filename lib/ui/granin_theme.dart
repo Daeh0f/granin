@@ -137,7 +137,9 @@ class ScreenHeader extends StatelessWidget {
                   title,
                   style: heading(titleSize),
                   maxLines: trailing == null ? titleMaxLines : 1,
-                  overflow: TextOverflow.ellipsis,
+                  overflow: trailing == null && titleMaxLines == null
+                      ? TextOverflow.clip
+                      : TextOverflow.ellipsis,
                 ),
               ),
             ),

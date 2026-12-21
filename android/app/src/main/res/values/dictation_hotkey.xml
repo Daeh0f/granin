@@ -1,0 +1,31 @@
+<resources>
+    <string name="dictation_accessibility_label">Granin · Горячая клавиша</string>
+    <string name="dictation_accessibility_description">Удерживайте клавишу уменьшения громкости на разблокированном телефоне до сигнала, затем говорите. Отпустите клавишу, чтобы закончить запись. Короткое нажатие уменьшает громкость. Granin получает события клавиш, чтобы распознать жест, и не читает содержимое других приложений.</string>
+    <string name="dictation_microphone_title">Микрофон для диктовки</string>
+    <string name="dictation_microphone_explanation">Разрешите Granin записывать звук во время диктовки. Затем снова удерживайте клавишу уменьшения громкости до сигнала.</string>
+    <string name="dictation_microphone_continue">Продолжить</string>
+    <string name="dictation_microphone_settings">Разрешения приложения</string>
+    <string name="dictation_microphone_retry">Удерживайте клавишу уменьшения громкости до сигнала.</string>
+    <string name="dictation_microphone_denied">Для диктовки разрешите доступ к микрофону в настройках Granin.</string>
+    <string name="dictation_model_missing">Модель распознавания недоступна. Повторите вызов диктовки.</string>
+    <string name="dictation_model_title">Установить модель диктовки</string>
+    <string name="dictation_model_explanation">Для распознавания речи нужна разовая установка модели. Загрузка с GitHub займёт около 172 МБ трафика. Можно выбрать прежний APK Granin с моделью или ZIP с моделью. После установки вызовите диктовку.</string>
+    <string name="dictation_model_download">Скачать</string>
+    <string name="dictation_model_choose">Выбрать файл</string>
+    <string name="dictation_model_later">Позже</string>
+    <string name="dictation_model_hide">Скрыть</string>
+    <string name="dictation_model_installing">Устанавливается модель диктовки.</string>
+    <string name="dictation_model_verifying">Проверяется и устанавливается модель диктовки.</string>
+    <string name="dictation_model_download_percent">Загрузка модели: %1$d%%</string>
+    <string name="dictation_model_download_received">Загружено %1$s.</string>
+    <string name="dictation_model_download_failed">Не удалось скачать модель. Проверьте подключение и свободное место или выберите файл.</string>
+    <string name="dictation_model_ready">Модель установлена. Снова удерживайте клавишу уменьшения громкости.</string>
+    <string name="dictation_model_probe_ready">Модель установлена. Снова нажмите Start.</string>
+    <string name="dictation_model_invalid">В файле нет подходящей модели Granin. Выберите другой ZIP или APK.</string>
+    <string name="dictation_model_import_failed">Не удалось установить модель. Проверьте свободное место и повторите вызов диктовки.</string>
+    <string name="dictation_model_picker_failed">Не удалось открыть выбор файла. Повторите вызов диктовки.</string>
+    <string name="dictation_empty">Речь не распознана. Повторите диктовку.</string>
+    <string name="dictation_too_long">Диктовка ограничена 25 секундами. Повторите её короче.</string>
+    <string name="dictation_processing_timeout">Распознавание заняло слишком много времени. Повторите диктовку.</string>
+    <string name="dictation_failed">Диктовка не завершилась. Попробуйте ещё раз.</string>
+</resources>

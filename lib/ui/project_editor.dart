@@ -62,7 +62,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
     } on StaleStoreOperation {
       if (mounted) Navigator.of(context).pop();
     } on ProjectUnavailable {
-      if (mounted) showSaveError(context, 'Активный проект больше недоступен.');
+      if (mounted) showSaveError(context, 'Активная амбиция больше недоступна.');
     } catch (_) {
       if (mounted) showSaveError(context, 'Не удалось сохранить изменения.');
     } finally {
@@ -87,7 +87,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
 
   Future<void> _delete(Project project) async {
     final warning =
-        'Проект «${project.name}» и все его записи времени будут удалены без возможности восстановления.';
+        'Амбиция «${project.name}» и все её записи времени будут удалены без возможности восстановления.';
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: const Color(0x66202D24),
@@ -105,12 +105,12 @@ class _ProjectEditorState extends State<ProjectEditor> {
               children: [
                 Semantics(
                   namesRoute: true,
-                  label: 'Удалить проект? $warning',
+                  label: 'Удалить амбицию? $warning',
                   excludeSemantics: true,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Удалить проект?', style: heading(22)),
+                      Text('Удалить амбицию?', style: heading(22)),
                       const SizedBox(height: 14),
                       Text(
                         warning,
@@ -156,13 +156,15 @@ class _ProjectEditorState extends State<ProjectEditor> {
   @override
   Widget build(BuildContext context) {
     final project = widget.project;
+    final narrowEdit = project != null && MediaQuery.sizeOf(context).width < 340;
     return GraninPage(
       canPop: !_busy,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ScreenHeader(
-            project == null ? 'Новый проект' : 'Редактировать проект',
+            project == null ? 'Новая амбиция' : 'Редактировать амбицию',
+            titleSize: narrowEdit ? 22 : 27,
           ),
           Expanded(
             child: ListView(
@@ -177,7 +179,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
                   'Описание',
                   optional: true,
                   input: _descriptionField(),
-                  hint: 'Помогает распознать проект при диктовке.',
+                  hint: 'Помогает распознать амбицию при диктовке.',
                 ),
                 const SizedBox(height: 24),
                 _FieldLabel(
@@ -222,7 +224,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
                       ],
                     ),
                   ),
-                  hint: 'Ориентир для графика проекта.',
+                  hint: 'Ориентир для графика амбиции.',
                 ),
                 if (project != null) ...[
                   const SizedBox(height: 48),
@@ -246,7 +248,7 @@ class _ProjectEditorState extends State<ProjectEditor> {
                         ),
                         const Divider(height: 1, color: GraninColors.border),
                         _ProjectAction(
-                          label: 'Удалить проект',
+                          label: 'Удалить амбицию',
                           icon: PhosphorIconsRegular.trash,
                           color: GraninColors.danger,
                           onTap: _busy ? null : () => _delete(project),
@@ -405,13 +407,13 @@ class _ClassPicker extends StatelessWidget {
   Widget build(BuildContext context) => GraninPage(
     child: Column(
       children: [
-        const ScreenHeader('Класс проекта'),
+        const ScreenHeader('Класс амбиции'),
         Expanded(
           child: ListView(
             padding: graninGutter.add(const EdgeInsets.symmetric(vertical: 8)),
             children: [
               Text(
-                'Выберите ожидаемое время для этого проекта.',
+                'Выберите ожидаемое время для этой амбиции.',
                 style: body(15, color: GraninColors.secondary),
               ),
               const SizedBox(height: 12),

@@ -43,6 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/app/gigaam-assets/
 
 # Widget Preview related
 .widget_preview/
@@ -53,3 +54,10 @@ previews/
 
 # Pi harness project config (machine-specific absolute paths)
 .pi/
+
+# Local parser smoke-test credentials
+/.secrets/
+
+# Personal data exported from Granin
+granin-auto-tracking*.json
+granin-backup-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json

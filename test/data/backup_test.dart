@@ -97,21 +97,8 @@ void main() {
         45,
         25,
       ]);
-      final report = _rows(document, 'inbox').single;
-      expect(
-        report.keys,
-        unorderedEquals([
-          'id',
-          'startedAt',
-          'localDate',
-          'utcOffsetSeconds',
-          'transcript',
-          'workDate',
-          'minutes',
-          'reason',
-          'candidateIds',
-        ]),
-      );
+      expect(_rows(document, 'inbox'), isEmpty);
+      expect(utf8.decode(backup), isNot(contains('Вчера полчаса на проект')));
       expect(utf8.decode(backup), isNot(contains(_requestId)));
 
       await target.saveProject(
@@ -135,7 +122,7 @@ void main() {
           _empty,
         ]);
         expect(projects.first.classId, 'week-60');
-        expect(projects.first.description, 'Описание проекта');
+        expect(projects.first.description, 'Описание амбиции');
         expect(projects.first.createdOn, _spentDay);
         expect(projects[1].archivedOn, _spentDay);
         expect(await target.history(_empty), isEmpty);
@@ -144,17 +131,7 @@ void main() {
           [(_spentDay, 45), (_zeroDay, 0)],
         );
         expect(await target.dayTotal(_archived, _zeroDay), 25);
-        final restored = (await target.inbox()).single;
-        expect(restored.id, _reportId);
-        expect(restored.startedAt, _recordingTime);
-        expect(restored.localDate, _spentDay);
-        expect(restored.timeZoneOffset, const Duration(hours: 1));
-        expect(restored.workDate, _zeroDay);
-        expect(restored.minutes, 30);
-        expect(restored.reason, 'ambiguous');
-        expect(restored.transcript, 'Вчера полчаса на проект');
-        expect(restored.candidateIds, [_active, _archived]);
-        expect(restored.requestId, isNull);
+        expect(await target.inbox(), isEmpty);
         final originalTotals = (await source.weeklySummary()).totals;
         final restoredTotals = (await target.weeklySummary()).totals;
         expect(restoredTotals.actualMinutes, originalTotals.actualMinutes);
@@ -334,6 +311,17 @@ void main() {
       );
 
       final current = target.generation;
+      expect(await target.inbox(), isEmpty);
+      await target.enqueue(
+        InboxReport(
+          id: _reportId,
+          startedAt: _recordingTime,
+          localDate: _spentDay,
+          timeZoneOffset: const Duration(hours: 1),
+          transcript: 'Новый отчёт',
+          reason: 'needs_review',
+        ),
+      );
       expect(
         await target.beginInboxRequest(_reportId, _requestId, [
           _active,
@@ -368,7 +356,7 @@ void main() {
       final before = await export(target);
       await source.saveProject(
         id: _active,
-        name: 'Проект',
+        name: 'Амбиция',
         description: 'Я'.padRight(128 * 1024, 'Я'),
         create: true,
       );
@@ -455,18 +443,9 @@ void main() {
         _rows(doc, 'entries')[2]['deltaMinutes'] = 0x7fffffffffffffff,
     'missing project': (doc) =>
         _rows(doc, 'entries').first['projectId'] = 'missing',
-    'matching history and inbox IDs': (doc) =>
-        _rows(doc, 'inbox').first['id'] = 'work',
-    'invalid recording time': (doc) =>
-        _rows(doc, 'inbox').first['startedAt'] = 8640000000000001,
-    'invalid UTC offset': (doc) =>
-        _rows(doc, 'inbox').first['utcOffsetSeconds'] = 86400,
-    'invalid suggested minutes': (doc) =>
-        _rows(doc, 'inbox').first['minutes'] = -1,
-    'missing candidate': (doc) =>
-        _rows(doc, 'inbox').first['candidateIds'] = ['missing'],
-    'duplicate candidates': (doc) =>
-        _rows(doc, 'inbox').first['candidateIds'] = [_active, _active],
+    'nonempty legacy inbox': (doc) => doc['inbox'] = [
+      {'transcript': 'Старая расшифровка'},
+    ],
   };
 
   for (final item in invalidDocuments.entries) {
@@ -492,12 +471,7 @@ void main() {
       final selectors =
           <String, Map<String, Object?> Function(Map<String, Object?>)>{
             'root': (backup) => backup,
-            for (final collection in [
-              'classes',
-              'projects',
-              'entries',
-              'inbox',
-            ])
+            for (final collection in ['classes', 'projects', 'entries'])
               collection: (backup) => _rows(backup, collection).first,
           };
 
@@ -543,12 +517,37 @@ void main() {
     expect(await export(target), canonical);
   });
 
+  test('legacy rows already on the device survive opening and attempted replacement', () async {
+    await _seed(target);
+    final raw = await databaseFactoryFfi.openDatabase(targetPath);
+    await raw.insert('inbox', {
+      'id': 'legacy',
+      'started_at': _recordingTime.millisecondsSinceEpoch,
+      'local_date': _spentDay.toString(),
+      'utc_offset_seconds': 3600,
+      'transcript': 'Старая расшифровка',
+      'reason': 'ambiguous',
+    });
+    final before = await export(target);
+    expect(utf8.decode(before), isNot(contains('Старая расшифровка')));
+    await expectLater(
+      restore(target, await export(source)),
+      throwsA(isA<LegacyInboxOnDevice>()),
+    );
+    expect(target.generation, 0);
+    expect(await export(target), before);
+    expect(
+      (await raw.query('inbox')).single['transcript'],
+      'Старая расшифровка',
+    );
+  });
+
   test(
-    'round trips 10 years at 30 entries per day and a large inbox',
+    'round trips 10 years at 30 entries per day and excludes a legacy inbox',
     () async {
       await source.saveProject(
         id: _largeProjectId,
-        name: 'Проект',
+        name: 'Амбиция',
         create: true,
       );
       final path = '${directory.path}/source.sqlite';
@@ -598,8 +597,8 @@ void main() {
       expect(await file.length(), greaterThan(16 * 1024 * 1024));
       await target.validateBackupFile(file);
       await target.restoreBackupFile(file);
-      expect(await target.inboxCount(), reportCount);
-      expect((await target.inbox()).last.candidateIds, [_largeProjectId]);
+      expect(await target.inbox(), isEmpty);
+      expect((await raw.query('inbox')).length, reportCount);
       final history = await target.history(_largeProjectId);
       expect(history.length, days);
       expect(history.first.date, WorkDate(2026, 12, 31));
@@ -617,20 +616,14 @@ void main() {
     () async {
       await _seed(source);
       final document = _decode(await export(source));
-      final report = _rows(document, 'inbox').single;
-      final transcript = 'Текст: "${'[{'.padRight(256, '[')}" и \\';
-      report['transcript'] = transcript;
-      report['workDate'] = null;
-      report['minutes'] = null;
+      final description = 'Текст: "${'[{'.padRight(256, '[')}" и \\';
+      _rows(document, 'projects').first['description'] = description;
       final bytes = _encode(document);
 
       await validate(target, bytes);
       await restore(target, bytes);
 
-      final restored = (await target.inbox()).single;
-      expect(restored.transcript, transcript);
-      expect(restored.workDate, isNull);
-      expect(restored.minutes, isNull);
+      expect((await target.project(_active))!.description, description);
       final project = (await target.project(_empty))!;
       expect(project.description, isNull);
       expect(project.classId, isNull);
@@ -729,8 +722,8 @@ String _uuidFor(int counter) =>
 Future<void> _seed(GraninStore store) async {
   await store.saveProject(
     id: _active,
-    name: 'Активный проект',
-    description: 'Описание проекта',
+    name: 'Активная амбиция',
+    description: 'Описание амбиции',
     classId: 'week-60',
     create: true,
   );

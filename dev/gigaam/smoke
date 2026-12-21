@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+app="$script_dir/../../android/app"
+model="$app/gigaam-assets/gigaam"
+if [[ $# -ne 0 && $# -ne 2 ]]; then
+    printf 'Usage: %s [path-to-test-wav expected-phrase]\n' "$0" >&2
+    exit 2
+fi
+if [[ ! -d "$model" ]] || ! (cd "$model" && sha256sum --status -c "$script_dir/SHA256SUMS"); then
+    printf 'Run dev/gigaam/fetch first.\n' >&2
+    exit 1
+fi
+classpath=$(find "${GRADLE_USER_HOME:?Run via dev/granin exec}/wrapper/dists/gradle-9.5.0-all" \
+    -type d -path '*/gradle-9.5.0/lib' -print -quit)
+if [[ -z "$classpath" ]]; then
+    printf 'Run an Android build to install the Gradle wrapper distribution.\n' >&2
+    exit 1
+fi
+stdlib=$(find "$classpath" -maxdepth 1 -name 'kotlin-stdlib-*.jar' -print -quit)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+ort="$work/onnxruntime-desktop.jar"
+curl -LfS --retry 3 https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.30.0/onnxruntime-1.30.0.jar -o "$ort"
+printf '%s  %s\n' 57d8cedf6f0c8fd6d50ed65c17bf9939f55a4512f4a1f3e732023d258f262ac6 "$ort" | sha256sum -c -
+if [[ $# -eq 2 ]]; then
+    sample=$1
+    expected=$2
+else
+    sample="$work/example.wav"
+    expected='у лукоморья дуб зеленый'
+    curl -LfS --retry 3 https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav -o "$sample"
+    printf '%s  %s\n' d8aaaa18a5098d7c6de0595ae7ac1e64cacd0d4022af3595213bdaf23be77e69 "$sample" | sha256sum -c -
+fi
+source_dir="$app/src/main/kotlin/dev/granin/app"
+java -cp "$classpath/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+    -no-stdlib -no-reflect -jvm-target 17 -classpath "$stdlib:$ort" -d "$work/smoke.jar" \
+    "$source_dir/GigaAmV4.kt" "$source_dir/GigaAmFeatures.kt" "$source_dir/GigaAmVocabulary.kt" \
+    "$source_dir/GigaAmSpeechGate.kt" "$script_dir/Smoke.kt"
+java -cp "$work/smoke.jar:$stdlib:$ort" dev.granin.app.SmokeKt "$model" "$sample" "$expected"

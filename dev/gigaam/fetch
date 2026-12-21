@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+assets="$script_dir/../../android/app/gigaam-assets"
+model="$assets/gigaam"
+archive_url=https://github.com/moznoazachem/giga-pisar-cli/releases/download/v1.1/gigaam-v4-onnx-int8.tar.gz
+archive_sha=dfbb74697a53c9d30d5f2ac840352e7876f7dfdaa8d556bc9472a978ccb1b165
+
+if [[ $# -gt 1 ]]; then
+    printf 'Usage: %s [path-to-downloaded-archive]\n' "$0" >&2
+    exit 2
+fi
+if [[ $# -eq 0 && -d "$model" ]] && (cd "$model" && sha256sum --status -c "$script_dir/SHA256SUMS"); then
+    printf 'GigaAM v4 already verified at %s\n' "$model"
+    exit 0
+fi
+
+mkdir -p "$assets"
+staging=$(mktemp -d -- "${assets}/../.gigaam-stage.XXXXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+if [[ $# -eq 1 ]]; then
+    archive=$1
+else
+    archive="$staging/export.tar.gz"
+    curl -LfS --retry 3 "$archive_url" -o "$archive"
+fi
+printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum -c -
+tar -xzf "$archive" -C "$staging"
+payload="$staging/gigaam-v4-onnx-int8"
+(cd "$payload" && sha256sum -c "$script_dir/SHA256SUMS")
+
+mkdir -p "$model"
+for name in v4_rnnt.yaml v4_rnnt_advance.onnx v4_rnnt_e2e_tokenizer.model v4_rnnt_encoder.onnx; do
+    mv -f -- "$payload/$name" "$model/$name"
+done
+printf 'GigaAM v4 verified at %s. Run dev/gigaam/package-model to create the Android import ZIP.\n' "$model"

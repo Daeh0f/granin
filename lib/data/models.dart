@@ -151,6 +151,7 @@ final class InboxReport {
     this.candidateIds = const [],
     required this.reason,
     this.requestId,
+    this.diagnosticsGeneration,
   });
 
   final String id;
@@ -163,6 +164,10 @@ final class InboxReport {
   final List<String> candidateIds;
   final String reason;
   final String? requestId;
+
+  /// Consent captured before recording began. Like the transcript, this only
+  /// exists for the lifetime of the in-memory report.
+  final String? diagnosticsGeneration;
 }
 
 final _random = Random.secure();

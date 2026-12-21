@@ -38,12 +38,7 @@ void main() {
     {"id":"a","deltaMinutes":-5,"workDate":"2026-03-08","source":"adjustment","projectId":"p"}
   ],
   "unknown":[true, false, null, 0, -0.5E+7, 76.34e-02, {"delimiter": "[\"}]"}],
-  "inbox":[{
-    "reason":"needs_review","transcript":"На проверку 🤔",
-    "localDate":"2026-03-08","startedAt":1772964000000,
-    "workDate":null,"utcOffsetSeconds":3600,"minutes":null,
-    "candidateIds":["p"],"id":"report"
-  }],
+  "inbox":[],
   "projects":[{
     "createdOn":"2026-03-08","archivedOn":null,"description":"Строка\n\t\"альфа\"\\\/\uD83C\uDF35",
     "name":"Книги 📚 и \u0410","id":"p","classId":null,"ignored":{"k":[{"v":[]}]} }],
@@ -58,7 +53,7 @@ void main() {
       expect(project.name, 'Книги 📚 и А');
       expect(project.description, 'Строка\n\t"альфа"\\/🌵');
       expect(await store.dayTotal('p', WorkDate(2026, 3, 8)), 30);
-      expect((await store.inbox()).single.candidateIds, ['p']);
+      expect(await store.inbox(), isEmpty);
     },
   );
 
@@ -121,7 +116,6 @@ void main() {
         '{"x":truefalse}',
         '{"x":[1,]}',
         '{"x":[],}',
-        _empty.replaceFirst('"inbox":[]', '"inbox":[null]'),
         _empty.replaceFirst('"projects":[]', '"projects":{}'),
         '$_empty{}',
       ];
@@ -145,13 +139,13 @@ void main() {
         _empty.replaceFirst('"classes":[]', '"classes":[],"classes":[]'),
         _empty.replaceFirst(
           '"projects":[]',
-          r'"projects":[{"id":"p","\u0069d":"p","name":"Проект",'
+          r'"projects":[{"id":"p","\u0069d":"p","name":"Амбиция",'
               r'"description":null,"classId":null,"createdOn":"2026-03-08",'
               r'"archivedOn":null}]',
         ),
         _empty.replaceFirst(
           '"projects":[]',
-          '"projects":[{"id":"p","id":"p","name":"Проект",'
+          '"projects":[{"id":"p","id":"p","name":"Амбиция",'
               '"description":null,"classId":null,"createdOn":"2026-03-08",'
               '"archivedOn":null}]',
         ),
@@ -175,7 +169,7 @@ void main() {
         _empty.replaceFirst('"classes":[],', ''),
         _empty.replaceFirst(
           '"projects":[]',
-          '"projects":[{"id":"p","name":"Проект","description":null,'
+          '"projects":[{"id":"p","name":"Амбиция","description":null,'
               '"classId":null,"archivedOn":null}]',
         ),
       ];

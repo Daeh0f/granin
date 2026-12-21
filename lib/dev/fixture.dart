@@ -11,7 +11,7 @@ import '../data/models.dart';
 /// Variants: `demo`, `statistics`, `empty`, `archived-one`, `archived`, `overload`.
 /// Calendar goals: `calendar-weekly`, `calendar-monthly`, `calendar-mixed`,
 /// and `calendar-zero`.
-/// It opens its own database, so a normal launch never sees these projects.
+/// It opens its own database, so a normal launch never sees these ambitions.
 final class VisualFixture {
   const VisualFixture._();
 

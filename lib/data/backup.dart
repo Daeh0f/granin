@@ -22,29 +22,16 @@ const _backupColumns = <String, Map<String, String>>{
     'deltaMinutes': 'delta',
     'source': 'source',
   },
-  'inbox': {
-    'id': 'id',
-    'startedAt': 'started_at',
-    'localDate': 'local_date',
-    'utcOffsetSeconds': 'utc_offset_seconds',
-    'transcript': 'transcript',
-    'workDate': 'work_date',
-    'minutes': 'minutes',
-    'reason': 'reason',
-  },
+  'inbox': <String, String>{},
 };
 
 const _backupTables = {
   'classes': 'classes',
   'projects': 'projects',
   'entries': 'time_operations',
-  'inbox': 'inbox',
 };
-const _candidateTable = 'inbox_candidates';
-const _pendingCandidateTable = 'backup_candidate_ids';
 
 const _rowBatchSize = 128;
-const _inboxBatchSize = 16;
 const _bufferCodeUnits = 64 * 1024;
 
 Future<void> _writeBackup(DatabaseExecutor db, RandomAccessFile output) async {
@@ -54,9 +41,7 @@ Future<void> _writeBackup(DatabaseExecutor db, RandomAccessFile output) async {
   );
   for (final section in _backupColumns.entries) {
     await writer.write(',"${section.key}":[');
-    if (section.key == 'inbox') {
-      await _writeInbox(db, writer);
-    } else {
+    if (section.key != 'inbox') {
       var separator = '';
       await for (final row in _backupRows(db, _backupTables[section.key]!)) {
         await writer.write(
@@ -75,90 +60,22 @@ _Row _toJson(_Row row, Map<String, String> columns) => {
   for (final column in columns.entries) column.key: row[column.value],
 };
 
-Future<void> _writeInbox(DatabaseExecutor db, _BackupWriter writer) async {
-  final candidates = StreamIterator(_backupCandidates(db));
-  try {
-    var hasCandidate = await candidates.moveNext();
-    var reportSeparator = '';
-    await for (final row in _backupRows(
-      db,
-      'inbox',
-      key: 'id',
-      limit: _inboxBatchSize,
-    )) {
-      final reportId = row['id'];
-      final fields = jsonEncode(_toJson(row, _backupColumns['inbox']!));
-      await writer.write(
-        '$reportSeparator${fields.substring(0, fields.length - 1)},"candidateIds":[',
-      );
-      var candidateSeparator = '';
-      while (hasCandidate && candidates.current['report_id'] == reportId) {
-        final field = jsonEncode(candidates.current['project_id']);
-        await writer.write('$candidateSeparator$field');
-        candidateSeparator = ',';
-        hasCandidate = await candidates.moveNext();
-      }
-      await writer.write(']}');
-      reportSeparator = ',';
-    }
-  } finally {
-    await candidates.cancel();
-  }
-}
-
-Stream<_Row> _backupRows(
-  DatabaseExecutor db,
-  String table, {
-  String key = 'rowid',
-  int limit = _rowBatchSize,
-}) async* {
+Stream<_Row> _backupRows(DatabaseExecutor db, String table) async* {
   Object? cursor;
   while (true) {
     final rows = await db.query(
       table,
-      columns: key == 'rowid' ? ['rowid AS backup_rowid', '*'] : null,
-      where: cursor == null ? null : '$key > ?',
+      columns: ['rowid AS backup_rowid', '*'],
+      where: cursor == null ? null : 'rowid > ?',
       whereArgs: cursor == null ? null : [cursor],
-      orderBy: key,
-      limit: limit,
+      orderBy: 'rowid',
+      limit: _rowBatchSize,
     );
     for (final row in rows) {
       yield row;
     }
-    if (rows.length < limit) return;
-    cursor = rows.last[key == 'rowid' ? 'backup_rowid' : key]!;
-  }
-}
-
-Stream<_Row> _backupCandidates(DatabaseExecutor db) async* {
-  _Row? cursor;
-  while (true) {
-    final rows = <_Row>[
-      if (cursor != null)
-        ...await db.query(
-          _candidateTable,
-          where: 'report_id = ? AND project_id > ?',
-          whereArgs: [cursor['report_id'], cursor['project_id']],
-          orderBy: 'project_id',
-          limit: _rowBatchSize,
-        ),
-    ];
-    if (rows.length < _rowBatchSize) {
-      rows.addAll(
-        await db.query(
-          _candidateTable,
-          where: cursor == null ? null : 'report_id > ?',
-          whereArgs: cursor == null ? null : [cursor['report_id']],
-          orderBy: 'report_id, project_id',
-          limit: _rowBatchSize - rows.length,
-        ),
-      );
-    }
-    for (final row in rows) {
-      yield row;
-    }
     if (rows.length < _rowBatchSize) return;
-    cursor = rows.last;
+    cursor = rows.last['backup_rowid']!;
   }
 }
 
@@ -183,7 +100,7 @@ final class _BackupWriter {
 
 Future<T> _withStagedBackup<T>(
   DatabaseFactory factory,
-  File file,
+  Stream<List<int>> bytes,
   Future<T> Function(Database) use,
 ) async {
   final directory = await Directory.systemTemp.createTemp('granin-import-');
@@ -198,7 +115,7 @@ Future<T> _withStagedBackup<T>(
       ),
     );
     try {
-      await staged.transaction((txn) => _stageBackup(txn, file));
+      await staged.transaction((txn) => _stageBackup(txn, bytes));
       return await use(staged);
     } finally {
       await staged.close();
@@ -216,21 +133,12 @@ Future<T> _withStagedBackup<T>(
   }
 }
 
-Future<void> _stageBackup(Transaction txn, File file) async {
-  await txn.execute('''
-    CREATE TABLE $_pendingCandidateTable (
-      report_rowid INTEGER NOT NULL,
-      project_id TEXT NOT NULL,
-      PRIMARY KEY (report_rowid, project_id)
-    )
-  ''');
+Future<void> _stageBackup(Transaction txn, Stream<List<int>> bytes) async {
   final batch = _BackupBatch(txn, fromFile: true);
   final fields = <String>{};
   FormatException? invalidRow;
-  // Candidate IDs can arrive before their report ID in the JSON object.
-  var reportRowId = 1;
   await _readBackupJson(
-    file,
+    bytes,
     onScalar: (key, value) {
       fields.add(key);
       if (key == 'format' && value != _backupFormat) {
@@ -246,22 +154,6 @@ Future<void> _stageBackup(Transaction txn, File file) async {
       }
     },
     onCollection: fields.add,
-    onCandidate: (value) async {
-      if (invalidRow != null) return;
-      try {
-        if (value is! String) {
-          throw const FormatException(
-            'В файле указан недопустимый проект для разбора.',
-          );
-        }
-        await batch.insert(_pendingCandidateTable, {
-          'report_rowid': reportRowId,
-          'project_id': value,
-        });
-      } on FormatException catch (error) {
-        invalidRow = error;
-      }
-    },
     onRow: (key, row) async {
       if (invalidRow != null) return;
       try {
@@ -271,14 +163,6 @@ Future<void> _stageBackup(Transaction txn, File file) async {
             column.value: _field(row, column.key),
         };
         _validateRow(key, row);
-        if (key == 'inbox') {
-          if (_field(row, 'candidateIds') is! List<Object?>) {
-            throw const FormatException(
-              'В файле повреждён список предложенных проектов.',
-            );
-          }
-          values['rowid'] = reportRowId++;
-        }
         await batch.insert(_backupTables[key]!, values);
       } on FormatException catch (error) {
         invalidRow = error;
@@ -328,14 +212,6 @@ void _validateRow(String section, _Row row) {
           'В файле указано недопустимое изменение времени.',
         );
       }
-    case 'inbox':
-      _number(row, 'startedAt', min: -8640000000000000, max: 8640000000000000);
-      _date(row, 'localDate');
-      _number(row, 'utcOffsetSeconds', min: -86399, max: 86399);
-      _text(row, 'transcript', nonBlank: true);
-      _nullableDate(row, 'workDate');
-      if (row['minutes'] != null) _number(row, 'minutes', min: 1);
-      _text(row, 'reason');
   }
 }
 
@@ -344,21 +220,14 @@ Future<void> _validateReferencesAndTotals(DatabaseExecutor db) async {
     SELECT 1 FROM projects p LEFT JOIN classes c ON c.id = p.class_id
     WHERE p.class_id IS NOT NULL AND c.id IS NULL LIMIT 1
   ''')).isNotEmpty) {
-    throw const FormatException('В файле отсутствует класс проекта.');
+    throw const FormatException('В файле отсутствует класс амбиции.');
   }
   if ((await db.rawQuery('''
     SELECT 1 FROM time_operations t LEFT JOIN projects p ON p.id = t.project_id
     WHERE p.id IS NULL
-    UNION ALL
-    SELECT 1 FROM $_pendingCandidateTable c LEFT JOIN projects p ON p.id = c.project_id
-    WHERE p.id IS NULL LIMIT 1
+    LIMIT 1
   ''')).isNotEmpty) {
-    throw const FormatException('В файле есть ссылка на отсутствующий проект.');
-  }
-  if ((await db.rawQuery('''
-    SELECT 1 FROM inbox i INNER JOIN time_operations t ON t.id = i.id LIMIT 1
-  ''')).isNotEmpty) {
-    throw const FormatException('Запись из разбора уже есть в истории.');
+    throw const FormatException('В файле есть ссылка на отсутствующую амбицию.');
   }
   try {
     final rows = await db.rawQuery('''
@@ -379,9 +248,10 @@ Future<void> _validateReferencesAndTotals(DatabaseExecutor db) async {
 }
 
 Future<void> _replaceBackup(Transaction txn, Database staged) async {
+  if ((await txn.query('inbox', columns: ['id'], limit: 1)).isNotEmpty) {
+    throw const LegacyInboxOnDevice();
+  }
   final reset = txn.batch();
-  reset.delete(_candidateTable);
-  reset.delete('inbox');
   reset.delete('time_operations');
   reset.delete('projects');
   reset.delete('classes');
@@ -390,40 +260,13 @@ Future<void> _replaceBackup(Transaction txn, Database staged) async {
   await reset.commit(noResult: true);
 
   final batch = _BackupBatch(txn);
-  for (final table in ['projects', 'time_operations', 'inbox']) {
-    await for (final stagedRow in _backupRows(
-      staged,
-      table,
-      limit: table == 'inbox' ? _inboxBatchSize : _rowBatchSize,
-    )) {
+  for (final table in ['projects', 'time_operations']) {
+    await for (final stagedRow in _backupRows(staged, table)) {
       final row = _Row.of(stagedRow)..remove('backup_rowid');
       await batch.insert(table, row);
     }
   }
-  await _copyStagedCandidates(staged, batch);
   await batch.flush();
-}
-
-Future<void> _copyStagedCandidates(Database staged, _BackupBatch batch) async {
-  var previousRowId = 0;
-  while (true) {
-    final candidates = await staged.rawQuery(
-      '''
-      SELECT c.rowid AS backup_rowid, i.id AS report_id, c.project_id
-      FROM $_pendingCandidateTable c JOIN inbox i ON i.rowid = c.report_rowid
-      WHERE c.rowid > ? ORDER BY c.rowid LIMIT $_rowBatchSize
-    ''',
-      [previousRowId],
-    );
-    for (final candidate in candidates) {
-      await batch.insert(_candidateTable, {
-        'report_id': candidate['report_id'],
-        'project_id': candidate['project_id'],
-      });
-    }
-    if (candidates.length < _rowBatchSize) return;
-    previousRowId = candidates.last['backup_rowid']! as int;
-  }
 }
 
 final class _BackupBatch {

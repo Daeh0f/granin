@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 
 import 'data/granin_store.dart';
 import 'dev/fixture.dart';
+import 'dictation/dictation.dart';
+import 'dictation/dictation_hotkey.dart';
+import 'dictation/dictation_scope.dart';
 import 'ui/granin_theme.dart';
 import 'ui/projects_screen.dart';
 
@@ -29,10 +32,51 @@ void main() {
   );
 }
 
-class GraninApp extends StatelessWidget {
+class GraninApp extends StatefulWidget {
   const GraninApp({required this.database, super.key});
 
   final Future<GraninStore> database;
+
+  @override
+  State<GraninApp> createState() => _GraninAppState();
+}
+
+class _GraninAppState extends State<GraninApp> {
+  late Future<Dictation> _dictation;
+  DictationHotkey? _hotkey;
+
+  @override
+  void initState() {
+    super.initState();
+    _connectDictation();
+  }
+
+  void _connectDictation() {
+    final database = widget.database;
+    _dictation = database.then((store) {
+      final dictation = Dictation.android(store);
+      if (mounted && widget.database == database) {
+        _hotkey = DictationHotkey(dictation)..attach();
+      }
+      return dictation;
+    });
+  }
+
+  @override
+  void didUpdateWidget(GraninApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.database != oldWidget.database) {
+      _hotkey?.dispose();
+      _hotkey = null;
+      _connectDictation();
+    }
+  }
+
+  @override
+  void dispose() {
+    _hotkey?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -43,10 +87,15 @@ class GraninApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: graninTheme(),
     home: FutureBuilder(
-      future: database,
+      future: _dictation,
       builder: (context, snapshot) {
-        final store = snapshot.data;
-        if (store != null) return ProjectsScreen(store: store);
+        final dictation = snapshot.data;
+        if (dictation != null) {
+          return DictationScope(
+            dictation: dictation,
+            child: ProjectsScreen(store: dictation.store),
+          );
+        }
         return GraninPage(
           child: Center(
             child: snapshot.hasError

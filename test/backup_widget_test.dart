@@ -23,7 +23,7 @@ void main() {
     final app = await _BackupHarness.open(
       tester,
       seed: (store) =>
-          store.saveProject(id: 'local', name: 'Текущий проект', create: true),
+          store.saveProject(id: 'local', name: 'Текущая амбиция', create: true),
     );
     var pickerCalls = 0;
     app.mockPicker((call) async {
@@ -66,7 +66,7 @@ void main() {
       size: const Size(320, 570),
       textScale: 1.8,
       seed: (store) =>
-          store.saveProject(id: 'local', name: 'Текущий проект', create: true),
+          store.saveProject(id: 'local', name: 'Текущая амбиция', create: true),
     );
     final bytes = (await tester.runAsync(() => _snapshot(app.store)))!;
     const name =
@@ -122,50 +122,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('restore replaces projects, history and inbox, then reloads UI', (
-    tester,
-  ) async {
-    final app = await _BackupHarness.open(
-      tester,
-      seed: (store) =>
-          store.saveProject(id: 'local', name: 'Текущий проект', create: true),
-    );
-    final snapshot = (await tester.runAsync(_restoredSnapshot))!;
-    app.mockPicker((call) async {
-      expect(call.method, 'open');
-      return app.document(snapshot, 'перенос.json');
-    });
+  testWidgets(
+    'restore replaces projects and history without carrying over the inbox',
+    (tester) async {
+      final app = await _BackupHarness.open(
+        tester,
+        seed: (store) => store.saveProject(
+          id: 'local',
+          name: 'Текущая амбиция',
+          create: true,
+        ),
+      );
+      final snapshot = (await tester.runAsync(_restoredSnapshot))!;
+      app.mockPicker((call) async {
+        expect(call.method, 'open');
+        return app.document(snapshot, 'перенос.json');
+      });
 
-    await app.openBackups();
-    await app.tap(find.text('Восстановить из файла'));
-    expect(find.text('перенос.json'), findsOneWidget);
-    expect(app.store.generation, 0);
-    await app.tap(find.text('Заменить данные'));
-    expect(find.text('Данные восстановлены'), findsOneWidget);
-    expect(find.text('перенос.json'), findsOneWidget);
-    await app.tap(find.text('К проектам'));
-    expect(find.text('Текущий проект'), findsNothing);
-    expect(find.text('Вернувшийся проект'), findsOneWidget);
-    expect(find.text('35 мин'), findsWidgets);
+      await app.openBackups();
+      await app.tap(find.text('Восстановить из файла'));
+      expect(find.text('перенос.json'), findsOneWidget);
+      app.expectTemporaryFilesRemoved();
+      expect(app.store.generation, 0);
+      await app.tap(find.text('Заменить данные'));
+      expect(find.text('Данные восстановлены'), findsOneWidget);
+      expect(find.text('перенос.json'), findsOneWidget);
+      await app.tap(find.text('К амбициям'));
+      expect(find.text('Текущая амбиция'), findsNothing);
+      expect(find.text('Восстановленная амбиция'), findsOneWidget);
+      expect(find.text('35 мин'), findsWidgets);
 
-    await app.tap(find.text('Вернувшийся проект'));
-    expect(find.text('Вс, 8 марта'), findsOneWidget);
-    await app.tap(find.byTooltip('Назад'));
-    await app.tap(find.text('Архив'));
-    expect(find.text('Архивная копия'), findsOneWidget);
-    await app.tap(find.text('Разбор'));
-    expect(find.text('Проверить время'), findsOneWidget);
+      await app.tap(find.text('Восстановленная амбиция'));
+      expect(find.text('Вс, 8 марта'), findsOneWidget);
+      await app.tap(find.byTooltip('Назад'));
+      await app.tap(find.text('Архив'));
+      expect(find.text('Архивная копия'), findsOneWidget);
+      await app.tap(find.text('Разбор'));
+      expect(find.text('Нет записей для разбора'), findsOneWidget);
 
-    await app.tap(find.text('Проекты'));
-    await app.openBackups();
-    await app.tap(find.text('Восстановить из файла'));
-    await app.tap(find.text('Заменить данные'));
-    await app.tap(find.text('К проектам'));
-    expect(find.text('Вернувшийся проект'), findsOneWidget);
-    expect(app.store.generation, 2);
-    expect(await tester.runAsync(() => _snapshot(app.store)), snapshot);
-    app.expectTemporaryFilesRemoved();
-  });
+      await app.tap(find.text('Амбиции'));
+      await app.openBackups();
+      await app.tap(find.text('Восстановить из файла'));
+      await app.tap(find.text('Заменить данные'));
+      await app.tap(find.text('К амбициям'));
+      expect(find.text('Восстановленная амбиция'), findsOneWidget);
+      expect(app.store.generation, 2);
+      expect(await tester.runAsync(() => _snapshot(app.store)), snapshot);
+      app.expectTemporaryFilesRemoved();
+    },
+  );
 
   testWidgets(
     'unreadable, malformed and unsupported copies stop before confirmation',
@@ -214,6 +219,35 @@ void main() {
     },
   );
 
+  testWidgets(
+    'legacy inbox stops before replacement even when it arrives in chunks',
+    (tester) async {
+      final app = await _BackupHarness.open(tester);
+      final before = (await tester.runAsync(() => _snapshot(app.store)))!;
+      final legacy = jsonDecode(utf8.decode(before)) as Map;
+      legacy['inbox'] = [
+        {'transcript': 'Старая расшифровка'},
+      ];
+      app.mockPicker((call) async {
+        expect(call.method, 'open');
+        return app.document(
+          Uint8List.fromList(utf8.encode(jsonEncode(legacy))),
+        );
+      });
+      await app.openBackups();
+      await app.tap(find.text('Восстановить из файла'));
+      expect(
+        find.textContaining('В копии есть сохранённые записи для разбора.'),
+        findsOneWidget,
+      );
+      expect(find.text('Заменить данные'), findsNothing);
+      expect(find.text('Старая расшифровка'), findsNothing);
+      expect(await tester.runAsync(() => _snapshot(app.store)), before);
+      expect(app.store.generation, 0);
+      app.expectTemporaryFilesRemoved();
+    },
+  );
+
   testWidgets('a failed restore keeps the old list and can be retried', (
     tester,
   ) async {
@@ -224,7 +258,7 @@ void main() {
       tester,
       databasePath: path,
       seed: (store) =>
-          store.saveProject(id: 'local', name: 'Текущий проект', create: true),
+          store.saveProject(id: 'local', name: 'Текущая амбиция', create: true),
     );
     final before = (await tester.runAsync(() => _snapshot(app.store)))!;
     final incoming = (await tester.runAsync(_restoredSnapshot))!;
@@ -256,9 +290,9 @@ void main() {
     );
     await app.tap(find.text('Выбрать файл'));
     await app.tap(find.text('Заменить данные'));
-    await app.tap(find.text('К проектам'));
-    expect(find.text('Вернувшийся проект'), findsOneWidget);
-    expect(find.text('Текущий проект'), findsNothing);
+    await app.tap(find.text('К амбициям'));
+    expect(find.text('Восстановленная амбиция'), findsOneWidget);
+    expect(find.text('Текущая амбиция'), findsNothing);
     app.expectTemporaryFilesRemoved();
   });
 
@@ -269,13 +303,13 @@ void main() {
       tester,
       seed: (store) => store.saveProject(
         id: 'shared',
-        name: 'Проект из копии',
+        name: 'Амбиция из копии',
         create: true,
       ),
     );
     final snapshot = (await tester.runAsync(() => _snapshot(app.store)))!;
     final restoreFile = app.stage()..writeAsBytesSync(snapshot);
-    await app.tap(find.text('Проект из копии'));
+    await app.tap(find.text('Амбиция из копии'));
 
     await app.tap(find.bySemanticsLabel('Редактировать'));
     await tester.enterText(find.byType(TextField).first, 'Устаревший черновик');
@@ -283,7 +317,7 @@ void main() {
     await app.tap(find.text('Сохранить'));
     expect(find.text('Устаревший черновик'), findsNothing);
     final project = await tester.runAsync(() => app.store.project('shared'));
-    expect(project?.name, 'Проект из копии');
+    expect(project?.name, 'Амбиция из копии');
 
     await app.tap(find.byTooltip('Добавить время'));
     await app.tap(find.byKey(const ValueKey('2026-03-08')));
@@ -316,7 +350,7 @@ Future<Uint8List> _restoredSnapshot() async {
   try {
     await store.saveProject(
       id: 'restored',
-      name: 'Вернувшийся проект',
+      name: 'Восстановленная амбиция',
       classId: 'week-60',
       create: true,
     );
@@ -359,6 +393,8 @@ class _BackupHarness {
   final GraninStore store;
   final Directory scratch;
   final stagedFiles = <File>[];
+  final _documents = <String, (Uint8List, int)>{};
+  var _sourceCounter = 0;
 
   static Future<_BackupHarness> open(
     WidgetTester tester, {
@@ -389,6 +425,16 @@ class _BackupHarness {
     addTearDown(() => scratch.deleteSync(recursive: true));
     final harness = _BackupHarness(tester, store, scratch);
     addTearDown(() => harness.mockPicker(null));
+    const diagnostics = MethodChannel(
+      'dev.granin.app/auto_tracking_diagnostics',
+    );
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(diagnostics, (call) async {
+      expect(call.method, anyOf('getState', 'clear'));
+      return {'enabled': false, 'generation': 'disabled'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(diagnostics, null));
     await tester.pumpWidget(GraninApp(database: Future.value(store)));
     await harness.settle();
     return harness;
@@ -405,6 +451,21 @@ class _BackupHarness {
                     expect(call.arguments, isNull);
                     return stage().path;
                   }
+                  if (call.method == 'read') {
+                    final id = call.arguments as String;
+                    final (bytes, offset) = _documents[id]!;
+                    if (offset >= bytes.length) return null;
+                    final end = (offset + 7).clamp(0, bytes.length);
+                    _documents[id] = (bytes, end);
+                    return Uint8List.sublistView(bytes, offset, end);
+                  }
+                  if (call.method == 'close') {
+                    expect(
+                      _documents.remove(call.arguments as String),
+                      isNotNull,
+                    );
+                    return null;
+                  }
                   return await handler(call);
                 },
         );
@@ -418,12 +479,13 @@ class _BackupHarness {
   }
 
   Map<String, Object> document(Uint8List bytes, [String name = 'копия.json']) {
-    final file = stage()..writeAsBytesSync(bytes);
-    return {'path': file.path, 'displayName': name};
+    final id = 'mock-source-${_sourceCounter++}';
+    _documents[id] = (bytes, 0);
+    return {'sourceId': id, 'displayName': name};
   }
 
   void expectTemporaryFilesRemoved() {
-    expect(stagedFiles, isNotEmpty);
+    expect(_documents, isEmpty);
     expect(stagedFiles.where((file) => file.existsSync()), isEmpty);
   }
 

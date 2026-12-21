@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.ErrnoException
@@ -13,21 +14,52 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     private var backupChannel: MethodChannel? = null
     private var backupCache: BackupCache? = null
     private var pendingRequest: DocumentRequest? = null
+    private var backupInput: BackupInput? = null
+    private var dictationHotkeyHost: DictationHotkeyHost? = null
+    private var dictationChannel: DictationChannel? = null
+    private var dictationModelInstaller: DictationModelInstaller? = null
+    private var parserSettingsChannel: ParserSettingsChannel? = null
+    private var autoTrackingDiagnosticsChannel: AutoTrackingDiagnosticsChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(MODEL_PICKER_PENDING) == true) {
+            dictationModelInstaller?.restorePicker()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(MODEL_PICKER_PENDING, dictationModelInstaller?.picking == true)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val modelInstaller = DictationModelInstaller(this)
+        dictationModelInstaller = modelInstaller
+        dictationChannel = DictationChannel(this, messenger, modelInstaller) { code ->
+            dictationHotkeyHost?.let { DictationHotkey.captureFailed(it, code) }
+        }
+        if (!packageName.endsWith(".dictationprobe")) {
+            dictationHotkeyHost = DictationHotkeyHost(this, messenger, modelInstaller)
+        }
+        parserSettingsChannel = ParserSettingsChannel(this, messenger)
+        autoTrackingDiagnosticsChannel = AutoTrackingDiagnosticsChannel(this, messenger)
         val cache = BackupCache(cacheDir)
         backupCache = cache
-        backupChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, BACKUP_CHANNEL)
+        backupChannel = MethodChannel(messenger, BACKUP_CHANNEL)
             .also { channel ->
                 channel.setMethodCallHandler { call, result ->
                     when (call.method) {
@@ -40,6 +72,11 @@ class MainActivity : FlutterActivity() {
                         }
                         "save" -> saveDocument(call.arguments as? String, cache, result)
                         "open" -> openDocument(cache, result)
+                        "read" -> readDocument(call.arguments as? String, result)
+                        "close" -> {
+                            backupInput?.takeIf { it.id == call.arguments }?.let(::closeDocument)
+                            result.success(null)
+                        }
                         else -> result.notImplemented()
                     }
                 }
@@ -47,14 +84,62 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        dictationHotkeyHost?.close()
+        dictationHotkeyHost = null
+        dictationChannel?.close()
+        dictationChannel = null
+        dictationModelInstaller?.close()
+        dictationModelInstaller = null
+        parserSettingsChannel?.close()
+        parserSettingsChannel = null
+        autoTrackingDiagnosticsChannel?.close()
+        autoTrackingDiagnosticsChannel = null
         backupChannel?.setMethodCallHandler(null)
         backupChannel = null
+        backupInput?.let(::closeDocument)
         val request = pendingRequest
         pendingRequest = null
         if (request?.copyStarted != true) backupCache?.close()
         backupCache = null
         request?.result?.error("activity_closed", "The backup screen was closed", null)
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        dictationChannel?.onStart()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        dictationModelInstaller?.onResume()
+        dictationHotkeyHost?.let { DictationHotkey.resume(it, intent) }
+    }
+
+    override fun onPause() {
+        dictationModelInstaller?.onPause()
+        dictationHotkeyHost?.let(DictationHotkey::pause)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        dictationChannel?.onStop()
+        super.onStop()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        dictationChannel?.onPermissionResult(requestCode)
+        dictationHotkeyHost?.onPermissionResult(requestCode, grantResults)
     }
 
     private fun saveDocument(path: String?, cache: BackupCache, result: MethodChannel.Result) {
@@ -80,16 +165,46 @@ class MainActivity : FlutterActivity() {
         // Providers can label the same JSON file with different MIME types.
         val intent = documentIntent(Intent.ACTION_OPEN_DOCUMENT, "*/*")
         pickDocument(intent, OPEN_DOCUMENT, result, cache, "read_failed") { resolver, uri ->
-            val file = cache.createFile()
-            try {
-                val input = resolver.openInputStream(uri) ?: throw IOException("No backup input stream")
-                input.use { source -> file.outputStream().use { source.copyTo(it) } }
-                mapOf("path" to file.path, "displayName" to (displayName(resolver, uri) ?: UNKNOWN_DISPLAY_NAME))
-            } catch (failure: Exception) {
-                file.delete()
-                throw failure
+            val name = displayName(resolver, uri) ?: UNKNOWN_DISPLAY_NAME
+            val input = resolver.openInputStream(uri) ?: throw IOException("No backup input stream")
+            BackupInput(name, input)
+        }
+    }
+
+    private fun readDocument(sourceId: String?, result: MethodChannel.Result) {
+        val source = backupInput?.takeIf { it.id == sourceId }
+        if (source == null) {
+            result.error("read_failed", "The selected backup is closed", null)
+            return
+        }
+        if (source.readResult != null) {
+            result.error("busy", "A backup read is already in progress", null)
+            return
+        }
+        source.readResult = result
+        thread(name = "granin-backup-read") {
+            val outcome = runCatching { source.read() }
+            runOnUiThread {
+                if (backupInput !== source) {
+                    outcome.getOrNull()?.fill(0)
+                    return@runOnUiThread
+                }
+                source.readResult = null
+                val chunk = outcome.getOrNull()
+                if (chunk == null) closeDocument(source)
+                outcome.fold(
+                    onSuccess = result::success,
+                    onFailure = { result.reportFailure("read_failed", it) },
+                )
             }
         }
+    }
+
+    private fun closeDocument(source: BackupInput) {
+        backupInput = null
+        source.readResult?.error("read_failed", "The selected backup is closed", null)
+        source.readResult = null
+        thread(name = "granin-backup-close") { source.close() }
     }
 
     @Suppress("DEPRECATION")
@@ -101,7 +216,7 @@ class MainActivity : FlutterActivity() {
         errorCode: String,
         accessDocument: (ContentResolver, Uri) -> Any,
     ) {
-        if (pendingRequest != null) {
+        if (pendingRequest != null || backupInput != null) {
             result.error("busy", "A backup operation is already in progress", null)
             return
         }
@@ -117,6 +232,7 @@ class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (dictationModelInstaller?.onActivityResult(requestCode, resultCode, data) == true) return
         if (requestCode != OPEN_DOCUMENT && requestCode != SAVE_DOCUMENT) return
         val resolver = applicationContext.contentResolver
         val uri = data?.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
@@ -143,14 +259,43 @@ class MainActivity : FlutterActivity() {
                 if (pendingRequest === request) {
                     pendingRequest = null
                     outcome.fold(
-                        onSuccess = request.result::success,
+                        onSuccess = { value ->
+                            if (value is BackupInput) {
+                                backupInput = value
+                                request.result.success(mapOf("sourceId" to value.id, "displayName" to value.name))
+                            } else {
+                                request.result.success(value)
+                            }
+                        },
                         onFailure = { request.result.reportFailure(request.errorCode, it) },
                     )
                 } else {
-                    // A detached Flutter engine cannot take ownership of the temporary file.
+                    // A detached Flutter engine cannot take ownership of the backup.
+                    (outcome.getOrNull() as? BackupInput)?.let { source ->
+                        thread(name = "granin-backup-close") { source.close() }
+                    }
                     request.cache.close()
                 }
             }
+        }
+    }
+
+    private class BackupInput(val name: String, private val input: InputStream) {
+        val id = UUID.randomUUID().toString()
+        var readResult: MethodChannel.Result? = null
+
+        fun read(): ByteArray? {
+            val buffer = ByteArray(64 * 1024)
+            val count = input.read(buffer)
+            return when {
+                count < 0 -> null
+                count == buffer.size -> buffer
+                else -> buffer.copyOf(count).also { buffer.fill(0) }
+            }
+        }
+
+        fun close() {
+            runCatching { input.close() }
         }
     }
 
@@ -168,6 +313,7 @@ class MainActivity : FlutterActivity() {
         const val OPEN_DOCUMENT = 17031
         const val SAVE_DOCUMENT = 17032
         const val UNKNOWN_DISPLAY_NAME = "Выбранный файл"
+        const val MODEL_PICKER_PENDING = "dictation_model_picker_pending"
 
         fun documentIntent(action: String, mimeType: String) = Intent(action).apply {
             type = mimeType

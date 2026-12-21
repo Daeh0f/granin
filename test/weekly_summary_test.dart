@@ -17,7 +17,7 @@ void main() {
   ) async {
     final store = await _open(tester);
     final card = find.byType(WeeklySummaryCard);
-    expect(find.text('Пока нет проектов'), findsOneWidget);
+    expect(find.text('Пока нет амбиций'), findsOneWidget);
     expect(card, findsNothing);
 
     await tester.runAsync(() async {
@@ -28,7 +28,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(GraninApp(database: Future.value(store)));
     await _settle(tester, store);
-    expect(find.text('Нет активных проектов'), findsOneWidget);
+    expect(find.text('Нет активных амбиций'), findsOneWidget);
     expect(find.text('Факт · 0 мин'), findsOneWidget);
     expect(find.text('Нет плана'), findsOneWidget);
     expect(find.byIcon(PhosphorIconsRegular.batteryLow), findsOneWidget);
@@ -37,7 +37,7 @@ void main() {
     expect(find.byType(StatisticsScreen), findsOneWidget);
     await tester.tap(find.byTooltip('Назад'));
     await _settle(tester, store);
-    expect(find.text('Нет активных проектов'), findsOneWidget);
+    expect(find.text('Нет активных амбиций'), findsOneWidget);
     expect(card, findsOneWidget);
   });
 
@@ -90,10 +90,10 @@ void main() {
       tester,
       seed: (store) async {
         for (var index = 0; index < 8; index++) {
-          await _seedProject(store, '$index', 'Проект $index', 'day-120', 0);
+          await _seedProject(store, '$index', 'Амбиция $index', 'day-120', 0);
         }
-        await _seedProject(store, '8', 'Проект 8', 'week-270', 0);
-        await _seedProject(store, '9', 'Проект 9', 'week-120', 0);
+        await _seedProject(store, '8', 'Амбиция 8', 'week-270', 0);
+        await _seedProject(store, '9', 'Амбиция 9', 'week-120', 0);
       },
     );
     expect(find.text('119%'), findsOneWidget);

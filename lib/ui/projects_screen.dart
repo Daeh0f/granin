@@ -6,6 +6,8 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 import '../data/granin_store.dart';
 import '../data/models.dart';
 import '../data/statistics.dart';
+import '../dictation/dictation_scope.dart';
+import '../dictation/voice_capture.dart';
 import 'granin_theme.dart';
 import 'labels.dart';
 import 'project_editor.dart';
@@ -32,12 +34,15 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   late WorkDate _loadedDay;
   late final AppLifecycleListener _lifecycle;
   Timer? _midnight;
+  late StreamSubscription<void> _inboxChanges;
+  Future<void>? _protectInbox;
   _Section _section = _Section.active;
 
   @override
   void initState() {
     super.initState();
     _content = _load();
+    _inboxChanges = widget.store.inboxChanges.listen((_) => _refresh(null));
     _lifecycle = AppLifecycleListener(onResume: _checkDay);
     _scheduleMidnight();
   }
@@ -45,8 +50,19 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   @override
   void dispose() {
     _midnight?.cancel();
+    unawaited(_inboxChanges.cancel());
     _lifecycle.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(ProjectsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      unawaited(_inboxChanges.cancel());
+      _inboxChanges = widget.store.inboxChanges.listen((_) => _refresh(null));
+      _content = _load();
+    }
   }
 
   Future<_ProjectsContent> _load() async {
@@ -101,13 +117,38 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   void _openSettings() {
+    final dictation = context
+        .getInheritedWidgetOfExactType<DictationScope>()
+        ?.dictation;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
           store: widget.store,
           onRestored: _reloadAfterRestore,
+          dictation: dictation,
         ),
       ),
+    );
+  }
+
+  Widget _inboxList(List<InboxReport> reports) {
+    if (reports.isEmpty) return _InboxList(reports);
+    return FutureBuilder<void>(
+      future: _protectInbox ??= const AndroidVoiceCapture().protectScreen(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => setState(() => _protectInbox = null),
+              child: const Text('Не удалось защитить экран. Повторить'),
+            ),
+          );
+        }
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return _InboxList(reports);
+      },
     );
   }
 
@@ -139,9 +180,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           .toList();
       final projectCount = visible.length;
       final projectHeading = (summary?.roundedLoadPercent ?? 0) <= 100
-          ? 'Время по проектам'
+          ? 'Время по амбициям'
           : 'Время по $projectCount '
-                '${projectCount % 10 == 1 && projectCount % 100 != 11 ? 'проекту' : 'проектам'}';
+                '${projectCount % 10 == 1 && projectCount % 100 != 11 ? 'амбиции' : 'амбициям'}';
       return GraninPage(
         bottom: _BottomNav(
           inboxSelected: inbox,
@@ -172,7 +213,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               alignment: AlignmentDirectional.centerStart,
-                              child: Text('Проекты', style: heading(37)),
+                              child: Text('Амбиции', style: heading(37)),
                             ),
                           ),
                         ),
@@ -208,7 +249,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   : !ready
                   ? const Center(child: CircularProgressIndicator())
                   : inbox
-                  ? _InboxList(reports)
+                  ? _inboxList(reports)
                   : CustomScrollView(
                       key: PageStorageKey((_section, widget.store.generation)),
                       slivers: [
@@ -295,7 +336,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   const EdgeInsets.only(top: 8, bottom: 16),
                 ),
                 child: GraninButton(
-                  'Новый проект',
+                  'Новая амбиция',
                   icon: PhosphorIconsRegular.plus,
                   onPressed: ready ? _create : null,
                 ),
@@ -403,7 +444,7 @@ class _BottomNav extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
           child: Row(
             children: [
-              _tab('Проекты', PhosphorIconsRegular.folderSimple, false),
+              _tab('Амбиции', PhosphorIconsRegular.folderSimple, false),
               _tab('Разбор', PhosphorIconsRegular.tray, true),
             ],
           ),
@@ -508,18 +549,18 @@ class _EmptyProjects extends StatelessWidget {
             archive
                 ? 'Архив пока пуст'
                 : anyProjects
-                ? 'Нет активных проектов'
-                : 'Пока нет проектов',
+                ? 'Нет активных амбиций'
+                : 'Пока нет амбиций',
             style: heading(23),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 14),
           Text(
             archive
-                ? 'Здесь появятся проекты, которые вы архивируете.'
+                ? 'Здесь появятся амбиции, которые вы архивируете.'
                 : anyProjects
-                ? 'Создайте проект, чтобы\nучитывать время работы над ним.'
-                : 'Создайте первый проект, чтобы\nучитывать время работы над ним.',
+                ? 'Создайте амбицию, чтобы\nучитывать время работы над ней.'
+                : 'Создайте первую амбицию, чтобы\nучитывать время работы над ней.',
             style: body(archive ? 16 : 14, color: GraninColors.secondary),
             textAlign: TextAlign.center,
           ),
@@ -566,7 +607,7 @@ class _ProjectRow extends StatelessWidget {
         if (actual != null) 'За неделю $actual',
         if (goalMet) 'Цель выполнена',
       ].join('. '),
-      hint: 'Открыть проект',
+      hint: 'Открыть амбицию',
       excludeSemantics: true,
       onTap: onTap,
       child: GraninCard(

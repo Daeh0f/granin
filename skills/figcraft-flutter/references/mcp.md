@@ -54,7 +54,7 @@ Tool arguments, after identifying the document and frame:
 {"name":"run_command","arguments":{"document":2,"command":"inspect.componentCode","params":{"id":37,"language":"flutter"}}}
 ```
 
-The IDs are examples from the accepted projects page at the time this skill was authored, not a stable screen registry. `annotation.list` on the page returns descendant annotations too; keep those belonging to the target tree. `design_context` is often truncated at small depths: fetch the missing parts instead of inferring their appearance. Read relevant instances and overrides, not just their main components.
+The IDs are examples from the accepted ambitions page at the time this skill was authored, not a stable screen registry. `annotation.list` on the page returns descendant annotations too; keep those belonging to the target tree. `design_context` is often truncated at small depths: fetch the missing parts instead of inferring their appearance. Read relevant instances and overrides, not just their main components.
 
 Dart variable export returns constants per selected collection/mode. It does not construct `ThemeData` or export complete text styles. Original fonts are not embedded in `ui.figcraft`. `export_assets` returns actual filenames; generated code may refer to other filenames, so reconcile and register them in `pubspec.yaml`. Honour vector/image transforms only once; check whether the exported resource already includes the effect. Do not export the entire screen as the UI implementation.
 
@@ -69,7 +69,7 @@ Check installed parameters with `list_commands` filtered to `codeConnect` before
   "version": 1,
   "links": [
     {
-      "component": "Проекты / Строка проекта",
+      "component": "Амбиции / Строка амбиции",
       "language": "flutter",
       "importPath": "package:granin/ui/project_row.dart",
       "name": "ProjectRow",

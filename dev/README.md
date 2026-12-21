@@ -20,6 +20,20 @@ SDK, Gradle, Pub и данные эмулятора хранятся в `~/.loca
 
 Тег Ubuntu 24.04, версии пакетов apt, а также ревизии Platform-Tools, пакета платформы и образа AOSP (`default`) могут меняться в пределах стабильных каналов поставщиков. Установленные ревизии Android SDK показывает `dev/granin exec sdkmanager --list_installed`, состояние контейнера — `dev/granin status`. В среде отключена аналитика Flutter и Dart. Команда запуска эмулятора отключает отправку метрик и отчётов о сбоях.
 
+## Локальная проверка проекта
+
+После установки среды запустите из корня репозитория `dev/granin check`. Команда запускает `flutter analyze`, весь набор `flutter test` и JVM-тесты Android `:app:testDebugUnitTest`. Контрольные сценарии DeepSeek выполняются в офлайн-режиме. Сборка релизного APK и проверки на устройстве описаны ниже.
+
+Проверка использует локальные кэши Pub и Gradle. Если нужных зависимостей ещё нет в кэшах, выполните `dev/granin flutter pub get --enforce-lockfile`, `dev/granin flutter build apk --debug --config-only --no-pub` и команду Gradle из примера ниже без `--offline`. Шаг `--config-only` готовит конфигурацию Android, включая Gradle Wrapper при его отсутствии. При первом запуске Wrapper может скачать дистрибутив Gradle.
+
+Команда выводит итог анализа и счётчики пройденных, упавших и пропущенных тестов. При сбое она печатает краткую диагностику в stderr и завершается с ненулевым кодом. Для полного вывода повторите нужный шаг отдельно.
+
+```bash
+dev/granin flutter analyze --no-pub
+dev/granin exec env GRANIN_LIVE_DEEPSEEK=0 flutter test --no-pub
+dev/granin exec bash -c 'cd android && env -u DISTROBOX_HOST_HOME ./gradlew --offline :app:testDebugUnitTest --rerun'
+```
+
 ## Проверка на эмуляторе
 
 ### Приложение Granin
@@ -92,9 +106,53 @@ dev/granin adb -s "$serial" install -r build/app/outputs/flutter-apk/app-release
 dev/granin adb -s "$serial" shell am start -W -n dev.granin.app/.MainActivity
 ```
 
+Для Pixel 9a или другого телефона с ARM64 соберите APK только для этой архитектуры. Флаг `force-version-code-ignoring-abi` сохраняет номер сборки из `pubspec.yaml`.
+
+```bash
+dev/granin flutter build apk --release --target-platform android-arm64 --split-per-abi \
+  --android-project-arg=force-version-code-ignoring-abi=true
+```
+
+Файл появится в `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`.
+
+Gradle по умолчанию сжимает нативные библиотеки в релизных APK. Это уменьшает размер файла для передачи. Android извлекает библиотеки при установке, поэтому для них требуется дополнительное место на устройстве.
+
+Все APK проекта Granin, включая стенд диктовки, собираются без файлов модели. Для установки модели с локального файла подготовьте [отдельный ZIP](gigaam/README.md#локальный-архив-для-установки).
+
+### Ручной выпуск на GitHub для Obtainium
+
+1. Замените содержимое [RELEASE_NOTES.md](../RELEASE_NOTES.md) заметками к текущему выпуску. Описания предыдущих выпусков хранятся на их страницах GitHub Releases. Проверьте, что релизный коммит содержит все исходники, `pubspec.yaml` и заметки, включая новые файлы. Перед сборкой `git status --porcelain` должен быть пуст, а `git rev-parse HEAD` показывает коммит, на который нужно поставить тег. Для первого выпуска `version: 0.1.1+8` даёт Android `versionName=0.1.1`, `versionCode=8` и тег `v0.1.1`. Для каждого следующего выпуска повысьте `versionName` и `versionCode` в `pubspec.yaml`. Тег должен быть равен `v` + `versionName`.
+2. Соберите APK из этого коммита, используя прежний ключ `granin-release`, которым подписана установленная версия. Из корня репозитория выполните команды ниже.
+
+   ```bash
+   dev/granin start
+   dev/granin flutter build apk --release --target-platform android-arm64 --split-per-abi \
+     --android-project-arg=force-version-code-ignoring-abi=true
+   mkdir -p build/releases
+   apk=build/releases/granin-0.1.1-arm64-v8a.apk
+   cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$apk"
+   dev/granin exec bash -c '"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$1"' _ "$apk"
+   dev/granin exec bash -c '"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$1"' _ "$apk"
+   ```
+
+   Убедитесь, что метаданные содержат пакет `dev.granin.app`, нужные `versionName` и `versionCode` и ABI `arm64-v8a`. Сверьте SHA-256 сертификата подписи с предыдущим рабочим APK. Проверьте, что сборка оставила рабочее дерево чистым.
+3. Когда релизный коммит появится в выбранном репозитории GitHub, создайте там Release с тегом `v0.1.1`, который указывает именно на этот коммит. Используйте содержимое `RELEASE_NOTES.md` как описание выпуска и прикрепите один файл `build/releases/granin-0.1.1-arm64-v8a.apk`. После публикации добавьте URL репозитория GitHub как источник в Obtainium.
+
+## Чтение диагностики автоучёта
+
+Включите диагностику автоучёта в настройках Granin и выполните автоматический учёт голосом. На компьютере, которому телефон разрешил ADB, укажите серийный номер из `dev/granin adb devices -l`. Следующая команда сохраняет JSON-массив в файл на компьютере с закрытыми правами доступа.
+
+```bash
+journal=$(mktemp --suffix=.json ./granin-auto-tracking.XXXXXX)
+dev/granin adb -s "$serial" exec-out content read \
+  --uri content://dev.granin.app.diagnostics/journal > "$journal"
+```
+
+Отладочная сборка использует `content://dev.granin.app.debug.diagnostics/journal`. Журнал содержит расшифровки и исходные результаты успешного автоучёта, начиная с самых старых сохранённых записей. Granin хранит до 100 записей за последние 7 суток, с общим бюджетом записей 1 МиБ. Просроченные записи удаляются при обращении к журналу или настройке. При выключенной диагностике команда возвращает `[]`. Выключение очищает журнал на телефоне. Копии, сохранённые на компьютере, управляются отдельно.
+
 ## Проверка каркаса на физическом телефоне
 
-8 декабря 2026 отладочный APK Granin 0.1.0+1 (`dev.granin.bootstrap`) установлен на Pixel 9a с Android 17. Команда `adb install -r` вернула `Success`. Холодный запуск `.MainActivity` через `am start -W` вернул `Status: ok` и `TotalTime: 1693` мс. На снимке экрана телефона виден белый экран с названием Granin. Позже в тот же день поверх установлен подписанный релиз `dev.granin.app` 0.1.0+1 с полными экранами проектов и ручного учёта; актуальное состояние — в [PLAN.MD](../PLAN.MD).
+8 декабря 2026 отладочный APK Granin 0.1.0+1 (`dev.granin.bootstrap`) установлен на Pixel 9a с Android 17. Команда `adb install -r` вернула `Success`. Холодный запуск `.MainActivity` через `am start -W` вернул `Status: ok` и `TotalTime: 1693` мс. На снимке экрана телефона виден белый экран с названием Granin. Позже в тот же день поверх установлен подписанный релиз `dev.granin.app` 0.1.0+1 с экранами амбиций и ручного учёта; актуальное состояние — в [PLAN.MD](../PLAN.MD).
 
 ## Проверенное окружение
 

@@ -6,17 +6,96 @@ import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 import '../backup_files.dart';
 import '../data/granin_store.dart';
+import '../dictation/dictation.dart';
 import 'granin_theme.dart';
+import 'parser_settings_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     required this.store,
     required this.onRestored,
+    this.dictation,
     super.key,
   });
 
   final GraninStore store;
   final Future<void> Function() onRestored;
+  final Dictation? dictation;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool? _diagnostics;
+  bool _diagnosticsBusy = false;
+  bool _diagnosticsReadFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _readDiagnostics();
+  }
+
+  Future<void> _readDiagnostics() async {
+    final dictation = widget.dictation;
+    if (dictation == null) return;
+    try {
+      final enabled = await dictation.readDiagnosticsEnabled();
+      if (mounted) {
+        setState(() {
+          _diagnostics = enabled;
+          _diagnosticsReadFailed = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _diagnostics = null;
+          _diagnosticsReadFailed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _toggleDiagnostics() async {
+    final dictation = widget.dictation;
+    final enabled = _diagnostics;
+    if (dictation == null || enabled == null || _diagnosticsBusy) return;
+    setState(() => _diagnosticsBusy = true);
+    try {
+      if (!enabled) {
+        final accepted = await showDialog<bool>(
+          context: context,
+          barrierColor: const Color(0x7A202D24),
+          builder: (_) => const _SettingsDialog(
+            title: 'Включить диагностику автоучёта?',
+            message:
+                'На устройстве будут сохраняться расшифровка и результат '
+                'автоучёта: амбиция, минуты и дата. Журнал доступен через ADB '
+                'и хранит до 100 последних записей за 7 дней. '
+                'Выключение очищает журнал.',
+            icon: PhosphorIconsRegular.warning,
+            actionLabel: 'Включить',
+            dismissLabel: 'Отмена',
+            fileName: null,
+            error: false,
+            destructive: false,
+          ),
+        );
+        if (!mounted || accepted != true) return;
+      }
+      await dictation.setDiagnosticsEnabled(!enabled);
+      if (mounted) setState(() => _diagnostics = !enabled);
+    } catch (_) {
+      if (mounted) {
+        showSaveError(context, 'Не удалось изменить настройку диагностики.');
+        await _readDiagnostics();
+      }
+    } finally {
+      if (mounted) setState(() => _diagnosticsBusy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => GraninPage(
@@ -32,18 +111,137 @@ class SettingsScreen extends StatelessWidget {
               _SettingsAction(
                 title: 'Резервные копии',
                 subtitle: 'Сохранение и восстановление',
-                icon: PhosphorIconsRegular.copy,
+                icon: const Icon(PhosphorIconsRegular.copy),
                 onTap: () => Navigator.of(context).push<void>(
                   MaterialPageRoute(
-                    builder: (_) =>
-                        _BackupScreen(store: store, onRestored: onRestored),
+                    builder: (_) => _BackupScreen(
+                      store: widget.store,
+                      onRestored: widget.onRestored,
+                    ),
                   ),
                 ),
+              ),
+              const SizedBox(height: 16),
+              _SettingsAction(
+                title: 'Текстовый разбор',
+                subtitle: 'Модель для разбора расшифровок',
+                icon: const Image(
+                  image: AssetImage('assets/images/parser-settings-icon.png'),
+                  width: 50 / 3,
+                  height: 56 / 3,
+                  excludeFromSemantics: true,
+                ),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const ParserSettingsScreen(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              _DiagnosticsCard(
+                enabled: _diagnostics ?? false,
+                onTap: _diagnostics == null || _diagnosticsBusy
+                    ? null
+                    : _toggleDiagnostics,
+                onRetry: _diagnosticsReadFailed ? _readDiagnostics : null,
               ),
             ],
           ),
         ),
       ],
+    ),
+  );
+}
+
+class _DiagnosticsCard extends StatelessWidget {
+  const _DiagnosticsCard({
+    required this.enabled,
+    required this.onTap,
+    required this.onRetry,
+  });
+
+  final bool enabled;
+  final VoidCallback? onTap;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => GraninCard(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 149),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            label: 'Диагностика автоучёта',
+            toggled: enabled,
+            enabled: onTap != null,
+            onTap: onTap,
+            excludeSemantics: true,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(14),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Диагностика автоучёта',
+                        style: body(16, weight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 48,
+                      height: 28,
+                      padding: const EdgeInsets.all(3),
+                      alignment: enabled
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      decoration: BoxDecoration(
+                        color: enabled
+                            ? GraninColors.forest
+                            : GraninColors.filter,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: enabled
+                              ? GraninColors.forest
+                              : const Color(0xFF818F81),
+                        ),
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: enabled
+                              ? GraninColors.lime
+                              : GraninColors.secondary,
+                        ),
+                        child: const SizedBox.square(dimension: 20),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${enabled ? 'Журнал' : 'При включении журнал'} сохраняет '
+            'расшифровку, амбицию, минуты и дату автоучёта. '
+            'Доступ только через ADB. Выключение очищает журнал.',
+            style: body(
+              14,
+              color: GraninColors.secondary,
+            ).copyWith(height: 22 / 14),
+          ),
+          if (onRetry != null)
+            TextButton(
+              onPressed: onRetry,
+              child: const Text('Не удалось прочитать настройку. Повторить'),
+            ),
+        ],
+      ),
     ),
   );
 }
@@ -113,7 +311,7 @@ class _BackupScreenState extends State<_BackupScreen> {
 
   Future<void> _restore() async {
     while (mounted) {
-      final ({File file, String displayName})? selected;
+      final BackupSource? selected;
       try {
         selected = await _files.open();
       } on PlatformException catch (error) {
@@ -135,9 +333,9 @@ class _BackupScreenState extends State<_BackupScreen> {
       final _RestoreResult result;
       try {
         if (!mounted) return;
-        result = await _restoreSelected(selected.file, selected.displayName);
+        result = await _restoreSelected(selected);
       } finally {
-        await _removeTemporaryFile(selected.file);
+        await selected.close();
       }
       if (result == _RestoreResult.retry) continue;
       if (result == _RestoreResult.restored && mounted) {
@@ -147,9 +345,12 @@ class _BackupScreenState extends State<_BackupScreen> {
     }
   }
 
-  Future<_RestoreResult> _restoreSelected(File file, String name) async {
+  Future<_RestoreResult> _restoreSelected(BackupSource source) async {
     try {
-      await widget.store.validateBackupFile(file);
+      return await widget.store.withPreparedBackup(
+        source.read(),
+        (restore) => _confirmRestore(source.displayName, restore),
+      );
     } on UnsupportedBackupVersion {
       final retry = await _error(
         title: 'Версия копии не поддерживается',
@@ -167,12 +368,17 @@ class _BackupScreenState extends State<_BackupScreen> {
           : 'Не удалось проверить выбранную копию.';
       return _restoreRetry(await _fileError(reason));
     }
+  }
 
+  Future<_RestoreResult> _confirmRestore(
+    String name,
+    Future<void> Function() restore,
+  ) async {
     final confirmed = await _dialog(
       title: 'Заменить текущие данные?',
       message:
           'Все данные учёта на этом устройстве будут полностью заменены '
-          'данными из файла.',
+          'данными из файла. Незавершённые отчёты будут удалены.',
       icon: PhosphorIconsRegular.warning,
       fileName: name,
       dismissLabel: 'Отмена',
@@ -182,7 +388,16 @@ class _BackupScreenState extends State<_BackupScreen> {
     if (!mounted || !confirmed) return _RestoreResult.cancelled;
 
     try {
-      await widget.store.restoreBackupFile(file);
+      await restore();
+    } on LegacyInboxOnDevice {
+      await _dialog(
+        title: 'На устройстве есть сохранённые записи для разбора',
+        message: 'Замена недоступна. Текущие данные сохранены.',
+        icon: PhosphorIconsRegular.warningCircle,
+        actionLabel: 'Закрыть',
+        error: true,
+      );
+      return _RestoreResult.cancelled;
     } catch (error) {
       final retry = await _error(
         title: 'Данные восстановить не удалось',
@@ -203,11 +418,10 @@ class _BackupScreenState extends State<_BackupScreen> {
     await widget.onRestored();
     final toProjects = await _dialog(
       title: 'Данные восстановлены',
-      message:
-          'Проекты, история времени и записи для разбора загружены из копии.',
+      message: 'Амбиции и история времени загружены из копии.',
       icon: PhosphorIconsRegular.check,
       fileName: name,
-      actionLabel: 'К проектам',
+      actionLabel: 'К амбициям',
     );
     if (mounted && toProjects) {
       Navigator.of(context).popUntil((route) => route.isFirst);
@@ -261,7 +475,7 @@ class _BackupScreenState extends State<_BackupScreen> {
     final result = await showDialog<bool>(
       context: context,
       barrierColor: const Color(0x7A202D24),
-      builder: (context) => _BackupDialog(
+      builder: (context) => _SettingsDialog(
         title: title,
         message: message,
         icon: icon,
@@ -288,8 +502,7 @@ class _BackupScreenState extends State<_BackupScreen> {
             ),
             children: [
               Text(
-                'Сохраните проекты, архив, историю времени '
-                'и записи для разбора в файл JSON.',
+                'Сохраните амбиции, архив и историю времени в файл JSON.',
                 style: body(
                   14,
                   color: GraninColors.secondary,
@@ -299,7 +512,7 @@ class _BackupScreenState extends State<_BackupScreen> {
               _SettingsAction(
                 title: 'Сохранить копию',
                 subtitle: 'Выбрать место для файла JSON',
-                icon: PhosphorIconsRegular.downloadSimple,
+                icon: const Icon(PhosphorIconsRegular.downloadSimple),
                 primary: true,
                 onTap: _busy ? null : () => _run(_save),
               ),
@@ -307,7 +520,7 @@ class _BackupScreenState extends State<_BackupScreen> {
               _SettingsAction(
                 title: 'Восстановить из файла',
                 subtitle: 'Выбрать ранее сохранённую копию',
-                icon: PhosphorIconsRegular.uploadSimple,
+                icon: const Icon(PhosphorIconsRegular.uploadSimple),
                 onTap: _busy ? null : () => _run(_restore),
               ),
             ],
@@ -329,7 +542,7 @@ class _SettingsAction extends StatelessWidget {
 
   final String title;
   final String subtitle;
-  final IconData icon;
+  final Widget icon;
   final VoidCallback? onTap;
   final bool primary;
 
@@ -383,7 +596,7 @@ class _SettingsAction extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 6),
                 Icon(PhosphorIconsRegular.caretRight, size: 16, color: accent),
               ],
             ),
@@ -401,7 +614,7 @@ class _ActionIcon extends StatelessWidget {
     this.color = GraninColors.forest,
   });
 
-  final IconData icon;
+  final Widget icon;
   final Color background;
   final Color color;
 
@@ -413,13 +626,18 @@ class _ActionIcon extends StatelessWidget {
     ),
     child: SizedBox.square(
       dimension: 44,
-      child: Icon(icon, size: 20, color: color),
+      child: Center(
+        child: IconTheme(
+          data: IconThemeData(size: 20, color: color),
+          child: icon,
+        ),
+      ),
     ),
   );
 }
 
-class _BackupDialog extends StatelessWidget {
-  const _BackupDialog({
+class _SettingsDialog extends StatelessWidget {
+  const _SettingsDialog({
     required this.title,
     required this.message,
     required this.icon,
@@ -455,7 +673,7 @@ class _BackupDialog extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: _ActionIcon(
-                icon,
+                Icon(icon),
                 background: error
                     ? GraninColors.dangerContainer
                     : GraninColors.filter,

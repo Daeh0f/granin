@@ -15,6 +15,7 @@ Usage: dev/granin COMMAND [ARGS...]
   shell                 Open a Bash shell with the dev environment
   exec COMMAND [ARGS]   Run a command in the dev environment
   flutter [ARGS]        Run Flutter
+  check                 Analyze and run Flutter and Android unit tests
   adb [ARGS]            Run Android Debug Bridge
   emulator [--headless] Run the AOSP emulator in the foreground
   emulator-stop         Shut down the Granin AVD
@@ -48,6 +49,26 @@ fi
 command=$1
 shift
 case "$command" in
+    check)
+        if (( $# != 0 )); then
+            usage >&2
+            exit 2
+        fi
+        if ! podman container exists "$box"; then
+            printf 'Run dev/granin create first.\n' >&2
+            exit 1
+        fi
+        # Distrobox sends startup progress to stderr, alongside actual errors.
+        if startup=$(distrobox enter --name "$box" --clean-path --no-tty -- true 2>&1); then
+            exec distrobox enter --name "$box" --clean-path --no-tty -- \
+                bash "$dev_dir/env.sh" python3 "$dev_dir/check.py"
+        else
+            status=$?
+            printf 'Could not start %s (exit %s).\n' "$box" "$status" >&2
+            printf '%s\n' "$startup" | tail -n 20 | cut -c 1-300 >&2
+            exit "$status"
+        fi
+        ;;
     create)
         if podman container exists "$box"; then
             printf 'Distrobox %s already exists.\n' "$box"

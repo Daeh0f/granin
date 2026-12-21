@@ -14,20 +14,18 @@ final _backupRootKeyLength = _longestKey([
 
 final _backupRowKeyLength = _longestKey([
   for (final columns in _backupColumns.values) ...columns.keys,
-  'candidateIds',
 ]);
 
 int _longestKey(Iterable<String> keys) =>
     keys.fold(0, (length, key) => key.length > length ? key.length : length);
 
 Future<void> _readBackupJson(
-  File file, {
+  Stream<List<int>> bytes, {
   required void Function(String key, Object? value) onScalar,
   required void Function(String key) onCollection,
   required Future<void> Function(String key, Map<String, Object?> row) onRow,
-  required Future<void> Function(Object? value) onCandidate,
 }) async {
-  final input = _BackupJsonReader(file.openRead().transform(utf8.decoder));
+  final input = _BackupJsonReader(bytes.transform(utf8.decoder));
   final seen = <String>{};
   try {
     await input.object(1, (key) async {
@@ -38,29 +36,22 @@ Future<void> _readBackupJson(
           2,
           opened: () => onCollection(key),
           readElement: () async {
-            if (key != 'inbox') {
-              final flatRow = input.flatRow(columns);
-              if (flatRow != null) {
-                await onRow(key, flatRow);
-                return;
-              }
+            if (key == 'inbox') {
+              throw const FormatException(
+                'В копии есть сохранённые записи для разбора. '
+                'Импорт такой копии недоступен.',
+              );
+            }
+            final flatRow = input.flatRow(columns);
+            if (flatRow != null) {
+              await onRow(key, flatRow);
+              return;
             }
             final row = <String, Object?>{};
             await input.object(3, (field) async {
-              final isCandidates = key == 'inbox' && field == 'candidateIds';
-              if (columns.containsKey(field) || isCandidates) {
+              if (columns.containsKey(field)) {
                 if (row.containsKey(field)) throw _backupJsonSyntaxError;
-                if (isCandidates && await input.nonWhitespace() == 0x5b) {
-                  await input.array(
-                    4,
-                    readElement: () async {
-                      await onCandidate(await input.value(5, keep: true));
-                    },
-                  );
-                  row[field] = const <Object?>[];
-                } else {
-                  row[field] = await input.value(4, keep: true);
-                }
+                row[field] = await input.value(4, keep: true);
               } else {
                 await input.skip(4);
               }

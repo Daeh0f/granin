@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
@@ -21,6 +23,21 @@ class StatisticsScreen extends StatefulWidget {
 class _StatisticsScreenState extends State<StatisticsScreen> {
   StatisticsScale _scale = StatisticsScale.month;
   late Future<(StatisticsScale, StatisticsReport)> _statistics = _load();
+  late final StreamSubscription<String> _automaticTimeChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    _automaticTimeChanges = widget.store.automaticTimeChanges.listen(
+      (_) => _refresh(),
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_automaticTimeChanges.cancel());
+    super.dispose();
+  }
 
   Future<(StatisticsScale, StatisticsReport)> _load() async {
     final scale = _scale;
@@ -307,9 +324,19 @@ class _ProjectContributionsState extends State<_ProjectContributions> {
   late int _index = widget.initialIndex;
   final _scroll = ScrollController();
   bool _refreshFailed = false;
+  late final StreamSubscription<String> _automaticTimeChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    _automaticTimeChanges = widget.store.automaticTimeChanges.listen(
+      (_) => unawaited(_refresh()),
+    );
+  }
 
   @override
   void dispose() {
+    unawaited(_automaticTimeChanges.cancel());
     _scroll.dispose();
     super.dispose();
   }
@@ -362,7 +389,7 @@ class _ProjectContributionsState extends State<_ProjectContributions> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ScreenHeader('Вклад проектов', titleSize: 24),
+          const ScreenHeader('Вклад амбиций', titleSize: 24),
           Expanded(
             child: ListView(
               controller: _scroll,
@@ -382,7 +409,7 @@ class _ProjectContributionsState extends State<_ProjectContributions> {
                 if (_refreshFailed) _StatisticsError(onRetry: _refresh),
                 Semantics(
                   header: true,
-                  child: Text('Проекты за этот интервал', style: heading(17)),
+                  child: Text('Амбиции за этот интервал', style: heading(17)),
                 ),
                 const SizedBox(height: 12),
                 if (bucket.contributions.isEmpty)

@@ -20,10 +20,10 @@ void main() {
       expect(find.text('Март 2026'), findsOneWidget);
       expect(find.text('9–15 марта · 55%'), findsOneWidget);
       final week = find.bySemanticsLabel(
-        RegExp(r'^9–15 марта 2026\. Факт 3 ч 30 мин.*Открыть вклад проектов$'),
+        RegExp(r'^9–15 марта 2026\. Факт 3 ч 30 мин.*Открыть вклад амбиций$'),
       );
       await _tap(tester, store, week);
-      expect(find.text('Вклад проектов'), findsOneWidget);
+      expect(find.text('Вклад амбиций'), findsOneWidget);
       expect(find.text('55%'), findsOneWidget);
       expect(find.text('3 ч из 5 ч 30 мин'), findsOneWidget);
       expect(find.text('Общий факт · 3 ч 30 мин'), findsOneWidget);
@@ -36,7 +36,7 @@ void main() {
       expect(find.text('9–15 марта 2026'), findsOneWidget);
 
       await _tap(tester, store, find.text('Открыть Granin'));
-      expect(find.text('Записи проекта'), findsOneWidget);
+      expect(find.text('Записи амбиции'), findsOneWidget);
       expect(find.text('2 ч учтено · ориентир 4 ч 30 мин'), findsOneWidget);
       expect(find.text('Сб, 14 марта'), findsOneWidget);
       expect(find.text('Ср, 11 марта'), findsOneWidget);
@@ -113,11 +113,11 @@ void main() {
       await tester.drag(chart.hitTestable(), const Offset(-95, 0));
       await _settle(tester, store);
       final march = find.bySemanticsLabel(
-        RegExp(r'^1–15 марта 2026\. Факт.*Открыть записи проекта$'),
+        RegExp(r'^1–15 марта 2026\. Факт.*Открыть записи амбиции$'),
       );
       expect(tester.getSize(march).width, greaterThanOrEqualTo(48));
       await _tap(tester, store, march.hitTestable());
-      expect(find.text('Записи проекта'), findsOneWidget);
+      expect(find.text('Записи амбиции'), findsOneWidget);
       expect(find.text('1–15 марта'), findsOneWidget);
       await _tap(tester, store, find.byTooltip('Назад'));
       expect(find.text('2026 год'), findsOneWidget);
@@ -181,10 +181,10 @@ void main() {
     await _tap(tester, store, find.byTooltip('Выбрать период'));
     await _tap(tester, store, find.text('Месяц'));
     final week = find.bySemanticsLabel(
-      RegExp(r'^9–15 марта 2026\. Факт 2 ч.*Открыть записи проекта$'),
+      RegExp(r'^9–15 марта 2026\. Факт 2 ч.*Открыть записи амбиции$'),
     );
     await _tap(tester, store, week);
-    expect(find.text('Записи проекта'), findsOneWidget);
+    expect(find.text('Записи амбиции'), findsOneWidget);
     expect(find.byTooltip('Добавить время'), findsNothing);
     await _tap(tester, store, find.text('Сб, 14 марта'));
     expect(find.text('Изменить время'), findsNothing);
@@ -219,7 +219,7 @@ void main() {
       tester,
       store,
       find.bySemanticsLabel(
-        '2 марта 2026. Факт 4 ч 30 мин. Открыть записи проекта',
+        '2 марта 2026. Факт 4 ч 30 мин. Открыть записи амбиции',
       ),
     );
     expect(find.text('4 ч 30 мин учтено'), findsOneWidget);
@@ -232,7 +232,7 @@ void main() {
       tester,
       store,
       find.bySemanticsLabel(
-        '2 марта 2026. Факт 4 ч 30 мин. Ориентир 4 ч 30 мин. Открыть записи проекта',
+        '2 марта 2026. Факт 4 ч 30 мин. Ориентир 4 ч 30 мин. Открыть записи амбиции',
       ),
     );
     expect(find.text('2 марта'), findsOneWidget);
@@ -274,7 +274,7 @@ void main() {
       tester,
       store,
       find.bySemanticsLabel(
-        '9–15 марта 2026. Факт 1 ч 15 мин. Открыть вклад проектов',
+        '9–15 марта 2026. Факт 1 ч 15 мин. Открыть вклад амбиций',
       ),
     );
     expect(find.text('Общий факт'), findsOneWidget);
@@ -324,7 +324,7 @@ void main() {
       tester,
       store,
       find.bySemanticsLabel(
-        '1 марта 2026. Факт 15 мин. Без цели за интервал. Открыть вклад проектов',
+        '1 марта 2026. Факт 15 мин. Без цели за интервал. Открыть вклад амбиций',
       ),
     );
     expect(find.text('Нет цели за интервал'), findsOneWidget);

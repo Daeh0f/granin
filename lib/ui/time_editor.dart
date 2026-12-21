@@ -232,7 +232,7 @@ class _TimeEditorState extends State<TimeEditor> {
         'Время за этот день изменилось. Проверьте итог и внесите правку заново.',
       );
     } on ProjectUnavailable {
-      if (mounted) showSaveError(context, 'Активный проект больше недоступен.');
+      if (mounted) showSaveError(context, 'Активная амбиция больше недоступна.');
     } catch (_) {
       if (mounted) showSaveError(context, 'Не удалось записать время.');
     } finally {

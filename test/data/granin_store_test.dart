@@ -372,7 +372,6 @@ void _storeTests() {
     );
 
     await getStore().deleteProject(projectId);
-    await reopenStore();
     expect(await getStore().project(projectId), isNull);
     expect(await history(), isEmpty);
     expect(await history(otherProjectId), [(today, 25)]);
@@ -386,6 +385,10 @@ void _storeTests() {
     expect(retained.workDate, pending.workDate);
     expect(retained.minutes, 30);
     expect(retained.candidateIds, [otherProjectId]);
+
+    await reopenStore();
+    expect(await getStore().inboxCount(), 0);
+    expect(await history(otherProjectId), [(today, 25)]);
   });
 
   test('inbox rejects stale requests and ineligible candidates without losing text', () async {
